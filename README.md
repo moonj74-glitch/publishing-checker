@@ -18,13 +18,15 @@ service, no cost per check. It needs only Python (standard library, nothing extr
 
 ## 1. Setup (Windows)
 
-1. Install **Python 3.10 or newer** from <https://www.python.org/downloads/windows/>.
-   Use the normal installer and keep the default options (they include the "py" launcher and the
+1. If Python 3.10 or newer is already installed, skip this step. Otherwise install it from
+   <https://www.python.org/downloads/windows/>. Use the normal installer and keep the default options (they include the "py" launcher and the
    Tkinter window library). You do not need administrator rights if you choose "Install for me only".
 2. Download this project (on GitHub: **Code > Download ZIP**) and unzip it into a folder, e.g.
    `Documents\publishing-checker`.
 
-That's all. Nothing else is installed and no system settings are changed.
+That's all. Nothing else is installed and no system settings are changed. The launchers use the
+`py` launcher if it is present and otherwise fall back to `python`, so either kind of Python
+installation works.
 
 ## 2. Try the example first
 
@@ -175,6 +177,21 @@ front matter, TXT vs DOCX and DOCX vs DOCX, each unsupported DOCX feature, inval
 files, report-saving safety, exit codes, the example folder, and the window's button logic (with a
 stand-in for Tkinter). `python tools/make_example.py` regenerates the example `.docx` files.
 
+### Verified on Windows
+
+September 27, 2026, on Windows with Python 3.14.7 / Tk 9.0:
+
+- The initial 87-test suite: 85 passed, 2 skipped as expected (creating symbolic links needs extra
+  Windows privileges; one test only applies when Tkinter is missing).
+- The real Tk window (not a stand-in) was exercised by a program: the clean example gave PASS, the
+  problem example gave DIFFERENCES, a missing artificial input gave ERROR, changing a file path
+  disabled saving until the check was run again, and the report stayed read-only.
+- `Run Example Check.bat` ran successfully, using its fallback to `python` because that machine has
+  no `py` launcher.
+
+Revalidation of the current, expanded 110-test suite on Windows is in progress and not yet recorded
+here.
+
 ## 10. Limitations
 
 - Main-body **text integrity only**: not formatting (bold, italics, styles, fonts, all-caps display),
@@ -186,8 +203,8 @@ stand-in for Tkinter). `python tools/make_example.py` regenerates the example `.
 - A table of contents or back matter in the manuscript is reported as added text unless it is
   included in the approved text (front matter file, or a chapter with its own heading).
 - Field results (cross-references, tables of contents) are compared as last saved by Word.
-- The window was tested only through its program logic, not visually. Windows `.bat` launchers
-  were written for Windows but development testing ran on Linux.
+- The window's visual appearance and the native file dialogs have not been visually verified.
+  See "Verified on Windows" above for what has been checked.
 
 ## Files
 
