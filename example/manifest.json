@@ -1,0 +1,10 @@
+{
+  "manifest_version": 1,
+  "title": "The Lighthouse Keeper (artificial example)",
+  "sources_include_heading": false,
+  "chapters": [
+    {"heading": "Chapter 1: The Harbor", "source": "sources/chapter01.txt", "protected": false},
+    {"heading": "Chapter 2: The Letter", "source": "sources/chapter02.txt", "protected": true},
+    {"heading": "Chapter 3: The Return", "source": "sources/chapter03.docx", "protected": false}
+  ]
+}
