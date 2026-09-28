@@ -45,16 +45,24 @@ def para(text: str, style: str | None = None) -> str:
     return f"<w:p>{ppr}{''.join(runs)}</w:p>"
 
 
-def make_docx(path, blocks, styles_xml: str = DEFAULT_STYLES) -> None:
-    """blocks: plain strings become paragraphs; strings starting with '<' are raw XML."""
+def make_docx(path, blocks, styles_xml: str | None = DEFAULT_STYLES, *, doc_rels: str | None = DOC_RELS,
+              extra_parts: dict | None = None) -> None:
+    """blocks: plain strings become paragraphs; strings starting with '<' are raw XML.
+
+    styles_xml=None omits word/styles.xml; doc_rels=None omits the document's
+    relationship list; extra_parts adds or replaces other package parts.
+    """
     body = "".join(b if b.startswith("<") else para(b) for b in blocks)
     document = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
                 f'<w:document xmlns:w="{W_NS}"><w:body>{body}<w:sectPr/></w:body></w:document>')
-    parts = [("[Content_Types].xml", CONTENT_TYPES), ("_rels/.rels", ROOT_RELS),
-             ("word/_rels/document.xml.rels", DOC_RELS), ("word/document.xml", document),
-             ("word/styles.xml", styles_xml)]
+    parts = {"[Content_Types].xml": CONTENT_TYPES, "_rels/.rels": ROOT_RELS,
+             "word/_rels/document.xml.rels": doc_rels, "word/document.xml": document,
+             "word/styles.xml": styles_xml}
+    parts.update(extra_parts or {})
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, data in parts:
+        for name, data in parts.items():
+            if data is None:
+                continue
             info = zipfile.ZipInfo(name, FIXED_TIME)
             info.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(info, data)

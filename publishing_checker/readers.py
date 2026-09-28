@@ -175,41 +175,120 @@ def _main_part_name(zf: zipfile.ZipFile) -> str:
     return "word/document.xml"
 
 
+def _on(value: str | None) -> bool:
+    """OOXML on/off attribute value (absent attribute = off)."""
+    return value is not None and value.lower() in ("1", "true", "on")
+
+
+def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str | None]:
+    """Find the styles part through the document's relationships.
+
+    Returns (styles root or None, problem or None). No styles relationship
+    means the document has no styles part. A referenced part that is missing,
+    external or unreadable is a problem (never silently ignored).
+    """
+    folder = posixpath.dirname(part)
+    rels_name = posixpath.join(folder, "_rels", posixpath.basename(part) + ".rels")
+    try:
+        rels = _read_zip_xml(zf, rels_name)
+    except Exception as exc:
+        return None, f"its relationship list {rels_name} cannot be read ({exc})"
+    targets = [] if rels is None else [rel for rel in rels.iter("{%s}Relationship" % REL_NS)
+                                       if rel.get("Type", "").endswith("/relationships/styles")]
+    if not targets:
+        stray = posixpath.join(folder, "styles.xml")
+        if stray in zf.namelist():
+            return None, (f"it contains {stray} but the document does not reference it, so it is "
+                          "unclear whether Word would apply those styles")
+        return None, None
+    if len(targets) > 1:
+        return None, "it references more than one styles part"
+    rel = targets[0]
+    target = rel.get("Target", "")
+    if rel.get("TargetMode") == "External":
+        return None, f"its styles are stored outside the file ({target})"
+    name = posixpath.normpath(target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target))
+    try:
+        styles = _read_zip_xml(zf, name)
+    except Exception as exc:
+        return None, f"its styles part {name} cannot be read ({exc})"
+    if styles is None:
+        return None, f"its styles part {name} is referenced but missing"
+    return styles, None
+
+
 class _StyleInfo:
-    """Which styles hide text or add automatic numbering (following basedOn)."""
+    """Resolve whether style inheritance hides text or adds automatic numbering.
+
+    Precedence (lowest to highest): document defaults, paragraph style chain,
+    character style chain, direct run formatting. Paragraphs without pStyle
+    (or with an unknown one) use the default paragraph style; runs without
+    rStyle use the default character style; basedOn chains are followed to
+    the end (with loop protection). Hidden text is conservative: vanish is a
+    "toggle" property in styles, so ANY style level switching it on counts as
+    possibly hidden unless the run itself sets vanish explicitly.
+    """
 
     def __init__(self, styles: ET.Element | None):
-        self.hidden: set[str] = set()
-        self.numbered: set[str] = set()
+        self.by_type: dict[str, dict[str, ET.Element]] = {}
+        self.default: dict[str, str] = {}
+        self.defaults_hidden = False
+        self.defaults_numbered = False
+        self.table_style_risk = False
         if styles is None:
             return
-        based: dict[str, str] = {}
-        own_hidden: set[str] = set()
-        own_num: dict[str, bool] = {}
-        for st in styles.iter(_w("style")):
+        dd = styles.find(_w("docDefaults"))
+        if dd is not None:
+            v = dd.find(f"{_w('rPrDefault')}/{_w('rPr')}/{_w('vanish')}")
+            self.defaults_hidden = v is not None and _is_true(v)
+            n = dd.find(f"{_w('pPrDefault')}/{_w('pPr')}/{_w('numPr')}/{_w('numId')}")
+            self.defaults_numbered = n is not None and n.get(_w("val"), "0") != "0"
+        for st in styles.findall(_w("style")):
             sid = st.get(_w("styleId"))
+            kind = st.get(_w("type"), "paragraph")
             if not sid:
                 continue
-            b = st.find(_w("basedOn"))
-            if b is not None and b.get(_w("val")):
-                based[sid] = b.get(_w("val"))
-            v = st.find(f"{_w('rPr')}/{_w('vanish')}")
-            if v is not None and _is_true(v):
-                own_hidden.add(sid)
+            self.by_type.setdefault(kind, {}).setdefault(sid, st)
+            if _on(st.get(_w("default"))):
+                self.default.setdefault(kind, sid)
+            if kind == "table":
+                # Table styles (incl. conditional parts) can also hide or number text.
+                for el in st.iter():
+                    if (el.tag == _w("vanish") and _is_true(el)) or (
+                            el.tag == _w("numId") and el.get(_w("val"), "0") != "0"):
+                        self.table_style_risk = True
+
+    def _chain(self, kind: str, sid: str | None) -> list[ET.Element]:
+        styles = self.by_type.get(kind, {})
+        if sid not in styles:
+            sid = self.default.get(kind)
+        chain: list[ET.Element] = []
+        seen: set[str] = set()
+        while sid and sid in styles and sid not in seen:
+            seen.add(sid)
+            st = styles[sid]
+            chain.append(st)
+            based = st.find(_w("basedOn"))
+            sid = based.get(_w("val")) if based is not None else None
+        return chain
+
+    @staticmethod
+    def _sets_vanish(st: ET.Element) -> bool:
+        v = st.find(f"{_w('rPr')}/{_w('vanish')}")
+        return v is not None and _is_true(v)
+
+    def paragraph_hidden(self, pstyle: str | None) -> bool:
+        return self.defaults_hidden or any(self._sets_vanish(st) for st in self._chain("paragraph", pstyle))
+
+    def character_hidden(self, rstyle: str | None) -> bool:
+        return any(self._sets_vanish(st) for st in self._chain("character", rstyle))
+
+    def paragraph_numbered(self, pstyle: str | None) -> bool:
+        for st in self._chain("paragraph", pstyle):  # nearest numId wins; "0" = no numbering
             n = st.find(f"{_w('pPr')}/{_w('numPr')}/{_w('numId')}")
             if n is not None:
-                own_num[sid] = n.get(_w("val"), "0") != "0"
-        for sid in set(based) | own_hidden | set(own_num):
-            seen, cur = set(), sid
-            while cur and cur not in seen:
-                seen.add(cur)
-                if cur in own_hidden:
-                    self.hidden.add(sid)
-                if cur in own_num:
-                    if own_num[cur]:
-                        self.numbered.add(sid)
-                    break
-                cur = based.get(cur)
+                return n.get(_w("val"), "0") != "0"
+        return self.defaults_numbered
 
 
 class _DocxExtractor:
@@ -270,25 +349,25 @@ class _DocxExtractor:
     def paragraph(self, p: ET.Element, where: str) -> None:
         ppr = p.find(_w("pPr"))
         pstyle = None
-        numbered = False
+        direct_num = None
         if ppr is not None:
             ps = ppr.find(_w("pStyle"))
             pstyle = ps.get(_w("val")) if ps is not None else None
-            num = ppr.find(f"{_w('numPr')}/{_w('numId')}")
-            if num is not None:
-                numbered = num.get(_w("val"), "0") != "0"
-            elif pstyle in self.styles.numbered:
-                numbered = True
+            direct_num = ppr.find(f"{_w('numPr')}/{_w('numId')}")
+        if direct_num is not None:
+            numbered = direct_num.get(_w("val"), "0") != "0"
+        else:
+            numbered = self.styles.paragraph_numbered(pstyle)
         parts: list[str] = []
         hidden: list[str] = []
-        self.inline(p, parts, hidden, pstyle in self.styles.hidden)
+        self.inline(p, parts, hidden, self.styles.paragraph_hidden(pstyle))
         text = normalize("".join(parts))
         if hidden:
             self.hidden_excerpts.append(normalize("".join(hidden)))
+        if numbered:  # even an empty numbered paragraph shows a generated number
+            self.numbered_excerpts.append(text or "(empty paragraph)")
         if not text:
             return
-        if numbered:
-            self.numbered_excerpts.append(text)
         n = len(self.paragraphs) + 1
         loc = f"paragraph {n}" + (f" ({where})" if where else "")
         self.paragraphs.append(Paragraph(text, loc))
@@ -311,15 +390,13 @@ class _DocxExtractor:
                 self.unknown[tag] = self.unknown.get(tag, 0) + 1
 
     def run(self, r: ET.Element, parts: list[str], hidden: list[str], para_hidden: bool) -> None:
-        is_hidden = para_hidden
         rpr = r.find(_w("rPr"))
-        if rpr is not None:
-            v = rpr.find(_w("vanish"))
-            rs = rpr.find(_w("rStyle"))
-            if v is not None:
-                is_hidden = _is_true(v)
-            elif rs is not None and rs.get(_w("val")) in self.styles.hidden:
-                is_hidden = True
+        direct = rpr.find(_w("vanish")) if rpr is not None else None
+        if direct is not None:  # direct formatting sets the absolute state
+            is_hidden = _is_true(direct)
+        else:
+            rs = rpr.find(_w("rStyle")) if rpr is not None else None
+            is_hidden = para_hidden or self.styles.character_hidden(rs.get(_w("val")) if rs is not None else None)
         out = hidden if is_hidden else parts
         for child in r:
             tag = _local(child)
@@ -359,7 +436,7 @@ def _read_docx(path: str, name: str, result: ReadResult) -> None:
         with zipfile.ZipFile(path) as zf:
             part = _main_part_name(zf)
             root = _read_zip_xml(zf, part)
-            styles = _read_zip_xml(zf, posixpath.join(posixpath.dirname(part), "styles.xml"))
+            styles, styles_problem = _load_styles(zf, part)
     except zipfile.BadZipFile:
         error("Unreadable input", "is not a valid .docx file. It may be damaged, password-protected, "
               "or an older .doc file renamed to .docx.")
@@ -378,6 +455,9 @@ def _read_docx(path: str, name: str, result: ReadResult) -> None:
     if body is None:
         error("Unreadable input", "has no document body.")
         return
+    if styles_problem:
+        error("Unreadable styles", f"{styles_problem}. Styles can hide text or add automatic numbering, "
+              "so this file cannot pass.")
 
     # --- feature scan over the whole body: things the extractor cannot represent.
     counts: dict[str, int] = {}
@@ -446,6 +526,9 @@ def _read_docx(path: str, name: str, result: ReadResult) -> None:
               "list or heading numbering. The generated numbers/bullets are not stored as text and "
               "would not be compared. Convert the numbering to plain text (or remove it) and check again.",
               extractor.numbered_excerpts[0])
+    if extractor.tables and extractor.styles.table_style_risk:
+        error("Hidden text", "uses a table style that hides text or adds automatic numbering; table text "
+              "may not be read as displayed, so this file cannot pass.")
     if extractor.tables:
         note(f"contains {extractor.tables} table(s). Table text is included in reading order: "
              "row by row, cell by cell from left to right, each cell paragraph as a paragraph.")

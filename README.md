@@ -141,7 +141,11 @@ also give line numbers, and table text gives table/row/cell.
 - **ERROR (cannot pass)** in a `.docx`: tracked changes (accept or reject them first), hidden text,
   text boxes/shapes with text, footnotes/endnotes, equations, Insert-Symbol characters, automatic
   list/heading numbering, embedded documents, automatic page/date text, and any other text stored
-  where the reader does not look.
+  where the reader does not look. Hidden text and numbering are detected whether they are applied
+  directly or come from styles: document defaults, the default paragraph/character style, inherited
+  (`basedOn`) styles and table styles. The styles are found through the document's own
+  relationships; a styles part that is missing or unreadable is an ERROR. This check is deliberately
+  cautious, so a style that switches hidden text on and then off again is still reported.
 - **NOTE only** (not text, not checked): pictures, comments, and the presence of fields.
 - Not supported: `.doc`, `.rtf`, `.odt`, `.pdf`, `.epub`, "Strict Open XML" `.docx`.
 
