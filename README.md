@@ -189,8 +189,8 @@ September 27, 2026, on Windows with Python 3.14.7 / Tk 9.0:
 - `Run Example Check.bat` ran successfully, using its fallback to `python` because that machine has
   no `py` launcher.
 
-Revalidation of the current, expanded 110-test suite on Windows is in progress and not yet recorded
-here.
+The expanded 110-test suite was also verified on Windows: 108 passed and the same 2 expected tests
+were skipped.
 
 ## 10. Limitations
 
