@@ -80,12 +80,18 @@ def main() -> int:
     report_box.grid(row=4, column=0, columnspan=3, sticky="nsew", pady=(5, 0))
     frame.rowconfigure(4, weight=1)
     report_box.configure(state="disabled")
+    # A disabled Text widget does not take keyboard focus on click, so Ctrl+C
+    # would not copy a selection; giving it focus keeps it read-only but copyable.
+    report_box.bind("<Button-1>", lambda _e: report_box.focus_set())
 
     def show(text: str) -> None:
         report_box.configure(state="normal")
         report_box.delete("1.0", "end")
         report_box.insert("1.0", text)
         report_box.configure(state="disabled")
+    # A disabled Text widget does not take keyboard focus on click, so Ctrl+C
+    # would not copy a selection; giving it focus keeps it read-only but copyable.
+    report_box.bind("<Button-1>", lambda _e: report_box.focus_set())
 
     def inputs_changed(*_args) -> None:
         # A shown report belongs to the files that were checked; don't save it
@@ -128,8 +134,10 @@ def main() -> int:
         result = state["result"]
         if result is None:
             return
+        stem = os.path.splitext(os.path.basename(result.manuscript_path))[0]
         path = filedialog.asksaveasfilename(title="Save report as", defaultextension=".txt",
-                                            initialfile="publishing-check-report.txt",
+                                            initialdir=os.path.dirname(result.manuscript_path),
+                                            initialfile=f"{stem} - check report.txt",
                                             filetypes=[("Text file", "*.txt")])
         if not path:
             return

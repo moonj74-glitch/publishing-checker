@@ -41,6 +41,13 @@ class Manifest:
         return paths
 
 
+_SAVE_AS_UTF8 = "In Notepad use File > Save As and choose Encoding: UTF-8."
+_BACKSLASH_HINT = ("Write file paths with forward slashes, for example \"sources/chapter01.txt\". "
+                   "In a JSON file a single backslash \\ starts a special code (\\n, \\t ...), "
+                   "so a Windows-style path must be written with double backslashes (\\\\) or, "
+                   "more simply, with forward slashes.")
+
+
 class _DuplicateKey(ValueError):
     pass
 
@@ -71,7 +78,7 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
     errors: list[Finding] = []
 
     def err(message: str) -> None:
-        errors.append(Finding(ERROR, "Manifest problem", f"{name}: {message}", source=name))
+        errors.append(Finding(ERROR, "Manifest problem", f"{name}: {message}"))
 
     if not os.path.isfile(path):
         err(f"manifest file not found ({path}).")
@@ -79,12 +86,18 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
+        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            err(f"is saved as UTF-16 (\"Unicode\") text. {_SAVE_AS_UTF8}")
+            return None, errors
         data = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=_reject_duplicate_keys)
     except UnicodeDecodeError:
-        err("is not valid UTF-8 text.")
+        err(f"is not valid UTF-8 text. {_SAVE_AS_UTF8}")
         return None, errors
     except json.JSONDecodeError as exc:
-        err(f"is not valid JSON (line {exc.lineno}, column {exc.colno}: {exc.msg}).")
+        hint = ""
+        if "escape" in exc.msg:
+            hint = " " + _BACKSLASH_HINT
+        err(f"is not valid JSON (line {exc.lineno}, column {exc.colno}: {exc.msg}).{hint}")
         return None, errors
     except _DuplicateKey as exc:
         err(f'the setting "{exc}" appears twice in the same place. Keep only one.')
@@ -118,6 +131,8 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
     if front_rel is not None:
         if not isinstance(front_rel, str) or not front_rel.strip():
             err('"front_matter_source" must be a file path.')
+        elif any(ord(ch) < 32 for ch in front_rel):
+            err(f'"front_matter_source" contains a hidden control character. {_BACKSLASH_HINT}')
         elif _is_absolute(front_rel):
             err(f'"front_matter_source" must be relative to the manifest folder, not absolute: {front_rel}')
         else:
@@ -151,6 +166,9 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
             ok = False
         elif _is_absolute(source):
             err(f"{label}: \"source\" must be relative to the manifest folder, not absolute: {source}")
+            ok = False
+        elif any(ord(ch) < 32 for ch in source):
+            err(f"{label}: \"source\" contains a hidden control character. {_BACKSLASH_HINT}")
             ok = False
         if not isinstance(protected, bool):
             err(f"{label}: \"protected\" must be true or false.")

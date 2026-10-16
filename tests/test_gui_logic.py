@@ -81,11 +81,23 @@ class GuiLogic(BookTestCase):
         self.tk.messagebox.showerror.assert_called_once()
         self.assertEqual(tree_snapshot(self.dir), before)
 
+        # The save dialog starts next to the manuscript, named after it.
+        kwargs = self.tk.filedialog.asksaveasfilename.call_args.kwargs
+        self.assertEqual(kwargs["initialdir"], self.dir)
+        self.assertEqual(kwargs["initialfile"], "book - check report.txt")
+
         target = os.path.join(self.dir, "report.txt")
         self.tk.filedialog.asksaveasfilename.return_value = target
         cmd["Save report..."]()
         with open(target, encoding="utf-8") as fh:
             self.assertIn("RESULT: PASS", fh.read())
+
+    def test_report_text_can_be_copied(self):
+        # Clicking the read-only report gives it focus, so Ctrl+C copies a selection.
+        self.open_window()
+        events = [c.args[0] for c in self.box.bind.call_args_list]
+        self.assertIn("<Button-1>", events)
+        self.box.configure.assert_any_call(state="disabled")
 
     def test_changing_files_disables_save(self):
         manifest = self.make_book()

@@ -21,8 +21,11 @@ service, no cost per check. It needs only Python (standard library, nothing extr
 1. If Python 3.10 or newer is already installed, skip this step. Otherwise install it from
    <https://www.python.org/downloads/windows/>. Use the normal installer and keep the default options (they include the "py" launcher and the
    Tkinter window library). You do not need administrator rights if you choose "Install for me only".
-2. Download this project (on GitHub: **Code > Download ZIP**) and unzip it into a folder, e.g.
-   `Documents\publishing-checker`.
+2. Download this project (on GitHub: **Code > Download ZIP**). Right-click the ZIP file, choose
+   **Extract All...**, and extract it to a folder, e.g. `Documents\publishing-checker`. Run the
+   launchers from the extracted folder, not from inside the ZIP (they will tell you if you do).
+3. The first time you double-click a launcher, Windows may show "Windows protected your PC",
+   because the file came from the internet. Click **More info**, then **Run anyway**.
 
 That's all. Nothing else is installed and no system settings are changed. The launchers use the
 `py` launcher if it is present and otherwise fall back to `python`, so either kind of Python
@@ -50,11 +53,24 @@ RESULT: DIFFERENCES FOUND - the manuscript does not match the approved sources
     Manuscript: assembled_with_problems.txt, paragraph 13 (line 25)
     Expected: "…the lighthouse is yours. Do not sell it [[—]] not for any price.""
     Actual:   "…the lighthouse is yours. Do not sell it [[-]] not for any price.""
-    Changed "—" [U+2014] to "-" [U+002D]
+    Changed "—" [U+2014] to "-" [U+002D] after "it"
 ```
 
-`[[ ]]` marks exactly what differs; for short changes the Unicode code points are shown so that
-look-alike characters (curly vs straight quotes, dash vs hyphen) are easy to tell apart.
+`[[ ]]` marks exactly what differs, and each change is listed in words underneath. For
+punctuation, spaces and other easily confused characters the Unicode code points are shown, so
+look-alikes (curly vs straight quotes, dash vs hyphen) are easy to tell apart.
+
+Near the top of every report, a **chapter overview** gives one line per chapter, for example:
+
+```
+CHAPTER OVERVIEW
+    1. Chapter 1: The Harbor  -  !! 1 difference
+    2. Chapter 2: The Letter [PROTECTED]  -  !! 1 difference
+    3. Chapter 3: The Return  -  !! 1 difference, out of order
+```
+
+To find a reported paragraph in Word, press **Ctrl+F** and search for a few words from the excerpt.
+In the window you can select report text and copy it with **Ctrl+C**.
 
 ## 3. Check your own book
 
@@ -63,7 +79,8 @@ look-alike characters (curly vs straight quotes, dash vs hyphen) are easy to tel
    count as approved: the checker never guesses from file names, dates or words like "FINAL".
 3. Double-click **`Start Publishing Checker.bat`**, choose the manifest and the assembled
    manuscript with the **Browse...** buttons, click **Run check** and read the report.
-4. To keep the report, click **Save report...** and choose a new `.txt` file name.
+4. To keep the report, click **Save report...**. It suggests a name next to the manuscript
+   (e.g. `My Book - check report.txt`); you can change it.
 
 **Command line** (works without a window, e.g. in PowerShell from the project folder):
 
@@ -77,7 +94,10 @@ py -3 -m publishing_checker path\to\manifest.json path\to\manuscript.docx --save
 ## 4. Manifest format
 
 A manifest is a small UTF-8 JSON text file (edit it with Notepad). Source paths are **relative to the
-folder containing the manifest**; forward slashes `/` or backslashes `\` both work.
+folder containing the manifest**. Write them with **forward slashes**, e.g. `"sources/chapter01.txt"`:
+in a JSON file a single backslash `\` starts a special code, so `"sources\chapter01.txt"` is an error
+(the checker explains this if it happens; doubled backslashes `\\` also work). Copy
+`example\manifest.json` as a starting point.
 
 ```json
 {
@@ -98,13 +118,20 @@ folder containing the manifest**; forward slashes `/` or backslashes `\` both wo
 | `sources_include_heading` | yes | `false`: each source file contains only the chapter text, **without** its heading. `true`: each source file **starts with** its exact heading as the first paragraph. The checker verifies this and reports an ERROR if a file does not follow the setting. |
 | `chapters` | yes | The chapters **in the expected order**. Each has `heading` (the exact heading paragraph as it appears in the manuscript), `source` (the approved file) and optional `protected` (`true`/`false`, default `false`). |
 | `title` | no | Shown in the report. |
-| `front_matter_source` | no | An approved file with the text that comes **before the first chapter heading** (title page, dedication…). Without it, any text before the first heading is reported as added text. |
+| `front_matter_source` | no | An approved file with the text that comes **before the first chapter heading** (title page, dedication, contents page…). Without it, any text before the first heading is reported as added text. A contents page may list the exact chapter headings; this works when the manuscript begins with exactly the approved front matter (otherwise the check stops with an ERROR, because chapter starts would be ambiguous). |
 | `txt_paragraph_breaks` | no | How `.txt` files mark paragraphs: `"blank_line"` (default; a blank line separates paragraphs, and single line breaks inside a paragraph are just wrapping) or `"each_line"` (every non-blank line is a paragraph). Applies to all `.txt` inputs. |
 
 Rules: every heading must be different; each chapter needs its own file; unknown or misspelled
 settings (e.g. `"protect"`) and repeated settings are errors, so a typo can never silently switch a
-check off. Each heading must also not appear as an ordinary paragraph anywhere in the approved text
-(otherwise chapter boundaries are ambiguous and the check stops with an ERROR).
+check off. Each heading must also not appear as an ordinary paragraph anywhere in the approved
+chapter text (otherwise chapter boundaries are ambiguous and the check stops with an ERROR).
+
+**Headings must match exactly**, including quotes and dashes. Word often turns `'` into a curly `’`
+while Notepad keeps it straight; if a heading differs only like that, the report says which
+character differs. If a chapter heading is two paragraphs (for example `Chapter One` and then the
+title `The Harbor`), use the first line as the `heading`; the title line then counts as the first
+paragraph of the chapter text, so it must be in the source file (or the source file must start with
+both lines when `"sources_include_heading": true`).
 
 ## 5. How text is compared
 
@@ -174,8 +201,9 @@ The tests build small artificial books in temporary folders (nothing real is use
 clean pass, missing/duplicated/misordered chapters, duplicated and legitimately repeated paragraphs,
 protected changes, whitespace-only variation, wording/punctuation/case changes, paragraph breaks,
 front matter, TXT vs DOCX and DOCX vs DOCX, each unsupported DOCX feature, invalid manifests and
-files, report-saving safety, exit codes, the example folder, and the window's button logic (with a
-stand-in for Tkinter). `python tools/make_example.py` regenerates the example `.docx` files.
+files, report-saving safety, exit codes, the example folder, the chapter overview, contents pages,
+speed on fully edited chapters, manifest path hints, and the window's button logic (with a stand-in
+for Tkinter). `python tools/make_example.py` regenerates the example `.docx` files.
 
 ### Verified on Windows
 
@@ -192,6 +220,10 @@ September 27, 2026, on Windows with Python 3.14.7 / Tk 9.0:
 The expanded 110-test suite was also verified on Windows: 108 passed and the same 2 expected tests
 were skipped.
 
+These Windows results are for version 1.0.0. Version 1.1.0 (speed on edited chapters, change
+descriptions, chapter overview, contents pages, manifest hints, launcher and window conveniences)
+has so far been tested on Linux only.
+
 ## 10. Limitations
 
 - Main-body **text integrity only**: not formatting (bold, italics, styles, fonts, all-caps display),
@@ -201,7 +233,9 @@ were skipped.
 - Paragraph structure matters: a heading must be its own paragraph, and in `.txt` files the heading
   must be separated from the text by a blank line (in `"blank_line"` mode).
 - A table of contents or back matter in the manuscript is reported as added text unless it is
-  included in the approved text (front matter file, or a chapter with its own heading).
+  included in the approved text (front matter file, or a chapter with its own heading). A Word
+  table of contents with page numbers must match the approved front matter exactly, page numbers
+  included.
 - Field results (cross-references, tables of contents) are compared as last saved by Word.
 - The window's visual appearance and the native file dialogs have not been visually verified.
   See "Verified on Windows" above for what has been checked.

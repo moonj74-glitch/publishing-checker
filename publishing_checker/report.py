@@ -26,6 +26,39 @@ def _wrap(text: str, indent: str = "    ") -> list[str]:
                          break_long_words=True, break_on_hyphens=False) or [indent]
 
 
+def _num(n: int) -> str:
+    return " FM." if n == 0 else f"{n:>3}."
+
+
+def _overview(result: CheckResult, errors, diffs) -> list[str]:
+    """One line per chapter: OK, or what is wrong with it."""
+    lines = ["", "CHAPTER OVERVIEW", "-" * WIDTH]
+    rows = [(n, label, protected) for n, label, _src, protected in result.sources]
+    if not any(n == 0 for n, _, _ in rows) and any(0 in f.chapter_numbers for f in diffs + errors):
+        rows.insert(0, (0, "Text before the first chapter heading", False))
+    incomplete = result.status == INCOMPLETE
+    for n, label, protected in rows:
+        mine = [f for f in diffs if n in f.chapter_numbers]
+        problems = []
+        if any(f.kind == "Missing chapter" for f in mine):
+            problems.append("MISSING (exact heading not found)")
+        others = [f for f in mine if f.kind not in ("Missing chapter", "Wrong chapter order")]
+        if others:
+            problems.append(f"{len(others)} difference{'s' if len(others) != 1 else ''}")
+        if any(f.kind == "Wrong chapter order" for f in mine):
+            problems.append("out of order")
+        errs = [f for f in errors if n in f.chapter_numbers]
+        if errs:
+            problems.append(f"{len(errs)} error{'s' if len(errs) != 1 else ''}")
+        if problems:
+            status = "!! " + ", ".join(problems)
+        else:
+            status = "no differences found (check incomplete)" if incomplete else "OK"
+        mark = " [PROTECTED]" if protected else ""
+        lines += _wrap(f"{_num(n)} {label}{mark}  -  {status}", "  ")
+    return lines
+
+
 def render(result: CheckResult) -> str:
     status = result.status
     out: list[str] = []
@@ -39,9 +72,9 @@ def render(result: CheckResult) -> str:
         out.append(f"Title:               {result.manifest.title}")
     if result.sources:
         out.append("Approved sources (in manifest order):")
-        for n, (label, src, protected) in enumerate(result.sources, start=1):
+        for n, label, src, protected in result.sources:
             mark = "  [PROTECTED]" if protected else ""
-            out.append(f"  {n:>2}. {label}  <-  {src}{mark}")
+            out.append(f"  {_num(n)} {label}  <-  {src}{mark}")
 
     errors = [f for f in result.findings if f.severity == ERROR]
     diffs = [f for f in result.findings if f.severity == DIFFERENCE]
@@ -65,6 +98,8 @@ def render(result: CheckResult) -> str:
         out += _wrap("Fix the errors below and run the check again. Until then, do not rely on this "
                      "manuscript being correct.", "  ")
     out += _wrap(SCOPE, "  ")
+    if result.detailed:
+        out += _overview(result, errors, diffs)
 
     counter = {ERROR: 0, DIFFERENCE: 0, NOTE: 0}
     prefix = {ERROR: "E", DIFFERENCE: "D", NOTE: "N"}

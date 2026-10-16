@@ -22,10 +22,12 @@ class CheckResult:
     manuscript_path: str
     manifest: Manifest | None
     findings: list[Finding]
-    sources: list[tuple[str, str, bool]] = field(default_factory=list)  # (label, file, protected)
+    # (manifest position: 0 = front matter, label, file, protected)
+    sources: list[tuple[int, str, str, bool]] = field(default_factory=list)
     expected_paragraphs: int = 0
     manuscript_paragraphs: int = 0
     compared: bool = False
+    detailed: bool = False   # True when the chapter-by-chapter analysis ran
 
     @property
     def status(self) -> str:
@@ -75,8 +77,10 @@ def run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
     front_body = []
     if manifest.front_matter_path:
         r = read_document(manifest.front_matter_path, manifest.front_matter_source, manifest.txt_paragraph_breaks)
+        for f in r.findings:
+            f.chapter_numbers = [0]
         result.findings += r.findings
-        result.sources.append(("Front matter", manifest.front_matter_source, False))
+        result.sources.append((0, "Front matter", manifest.front_matter_source, False))
         if r.paragraphs is None:
             fatal = True
         else:
@@ -86,8 +90,10 @@ def run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
 
     for ch in manifest.chapters:
         label = f'"{ch.heading}" (manifest entry {ch.number})'
-        result.sources.append((ch.heading, ch.source, ch.protected))
+        result.sources.append((ch.number, ch.heading, ch.source, ch.protected))
         r = read_document(ch.path, ch.source, manifest.txt_paragraph_breaks)
+        for f in r.findings:
+            f.chapter_numbers = [ch.number]
         result.findings += r.findings
         if r.paragraphs is None:
             fatal = True
@@ -98,18 +104,20 @@ def run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
             result.findings.append(Finding(ERROR, "Source heading mismatch",
                 f'{ch.source}: the manifest says sources include their heading, but this file does not '
                 f'start with the exact heading "{ch.heading}".', chapter=label, protected=ch.protected,
-                source=f"{ch.source}, {body[0].location}", expected=ch.heading, actual=excerpt(body[0].text)))
+                source=f"{ch.source}, {body[0].location}", expected=ch.heading, actual=excerpt(body[0].text),
+                chapter_numbers=[ch.number]))
         elif not manifest.sources_include_heading and starts_with_heading:
             result.findings.append(Finding(ERROR, "Source heading mismatch",
                 f'{ch.source}: starts with its chapter heading, but the manifest says '
                 '"sources_include_heading": false. Fix the manifest setting or the file.',
-                chapter=label, protected=ch.protected, source=f"{ch.source}, {body[0].location}"))
+                chapter=label, protected=ch.protected, source=f"{ch.source}, {body[0].location}",
+                chapter_numbers=[ch.number]))
         if starts_with_heading:
             body = body[1:]
         if not body:
             result.findings.append(Finding(ERROR, "Empty chapter source",
                 f"{ch.source}: contains no chapter text (only the heading).", chapter=label,
-                protected=ch.protected, source=ch.source))
+                protected=ch.protected, source=ch.source, chapter_numbers=[ch.number]))
             fatal = True
             continue
         units.append(Unit(ch.number, label, ch.heading, ch.source, ch.protected, body))
@@ -138,8 +146,25 @@ def run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
 
     # A chapter heading that also appears as an ordinary approved paragraph makes
     # chapter boundaries ambiguous: the text alone cannot say where a chapter starts.
+    # One exception: approved front matter may contain the headings (a contents
+    # page) when the manuscript begins with exactly that front matter, because
+    # then those paragraphs are unambiguously the front matter.
     ambiguous = False
-    for u in units:
+    search_from = 0
+    front = units[0]
+    if any(p.text in headings for p in front.body):
+        prefix_matches = [p.text for p in actual[:len(front.body)]] == [p.text for p in front.body]
+        if prefix_matches:
+            search_from = len(front.body)
+        else:
+            ambiguous = True
+            result.findings.append(Finding(ERROR, "Ambiguous chapter boundary",
+                "The approved front matter contains chapter headings (for example a contents page). "
+                "This is supported only when the manuscript begins with exactly the approved front "
+                "matter, and it does not, so chapter boundaries cannot be located reliably. The first "
+                "difference is shown below.", chapter=front.label, source=front.source_name,
+                chapter_numbers=[0]))
+    for u in units[1:]:
         for p in u.body:
             if p.text in headings:
                 ambiguous = True
@@ -147,14 +172,16 @@ def run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
                     f'The approved text of {u.label} contains a paragraph identical to the chapter heading '
                     f'"{p.text}", so chapter boundaries in the manuscript cannot be located reliably. '
                     "Make each heading unique (e.g. include the chapter number).",
-                    chapter=u.label, protected=u.protected, source=f"{u.source_name}, {p.location}"))
+                    chapter=u.label, protected=u.protected, source=f"{u.source_name}, {p.location}",
+                    chapter_numbers=[u.number]))
     if ambiguous:
         result.findings += whole_text_check(units, actual, name)
         result.compared = True
         return result
 
-    result.findings += Comparer(units, actual, name).run()
+    result.findings += Comparer(units, actual, name, search_from).run()
     result.compared = True
+    result.detailed = True
     guard = consistency_guard(units, actual, result.findings)
     if guard:
         result.findings.append(guard)
