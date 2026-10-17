@@ -14,9 +14,12 @@ HEADLINES = {
     INCOMPLETE: "ERROR - CHECK INCOMPLETE - this is NOT a pass",
 }
 
-SCOPE = ("Scope: main-body text only - chapter headings, order and paragraph text, compared exactly "
-         "after the documented whitespace/Unicode normalization. Not checked: formatting, layout, "
-         "images, headers/footers, footnotes, comments, citations, or fitness for publication.")
+SCOPE = ("Scope: main-body text only - chapter headings, chapter order and the text of every "
+         "non-empty paragraph, compared exactly after normalizing only spacing/line wrapping, "
+         "invisible soft hyphens and zero-width spaces, and Unicode composition (README section 5). "
+         "Not checked: formatting and layout, empty paragraphs and page breaks, table layout, "
+         "images and any text inside them, headers/footers, comments, whether the manifest lists "
+         "the right files, or fitness for publication.")
 
 WIDTH = 78
 
@@ -92,8 +95,13 @@ def render(result: CheckResult) -> str:
         out.append(f"  Paragraphs compared: {result.expected_paragraphs} approved "
                    f"(including headings), {result.manuscript_paragraphs} in manuscript")
     if status == PASS:
-        out += _wrap("Every chapter heading, the chapter order and every paragraph matched the "
-                     "approved sources exactly.", "  ")
+        out += _wrap("Every chapter heading, the chapter order and every non-empty paragraph matched "
+                     "the approved sources exactly.", "  ")
+        uncovered = [f for f in notes if f.kind == "Document note"]
+        if uncovered:
+            out += _wrap("Not covered by this PASS (found in the files; see NOTES):", "  ")
+            for f in uncovered:
+                out += _wrap(f.message, "    - ")[:1] + _wrap(f.message, "      ")[1:]
     elif status == INCOMPLETE:
         out += _wrap("Fix the errors below and run the check again. Until then, do not rely on this "
                      "manuscript being correct.", "  ")

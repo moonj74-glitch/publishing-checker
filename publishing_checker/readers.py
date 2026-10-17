@@ -180,6 +180,19 @@ def _on(value: str | None) -> bool:
     return value is not None and value.lower() in ("1", "true", "on")
 
 
+def _relationships(zf: zipfile.ZipFile, part: str) -> list[ET.Element]:
+    """The relationships of a package part ([] if it has none)."""
+    folder = posixpath.dirname(part)
+    rels = _read_zip_xml(zf, posixpath.join(folder, "_rels", posixpath.basename(part) + ".rels"))
+    return [] if rels is None else list(rels.iter("{%s}Relationship" % REL_NS))
+
+
+def _target(part: str, rel: ET.Element) -> str:
+    target = rel.get("Target", "")
+    folder = posixpath.dirname(part)
+    return posixpath.normpath(target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target))
+
+
 def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str | None]:
     """Find the styles part through the document's relationships.
 
@@ -190,11 +203,10 @@ def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str
     folder = posixpath.dirname(part)
     rels_name = posixpath.join(folder, "_rels", posixpath.basename(part) + ".rels")
     try:
-        rels = _read_zip_xml(zf, rels_name)
+        rels = _relationships(zf, part)
     except Exception as exc:
         return None, f"its relationship list {rels_name} cannot be read ({exc})"
-    targets = [] if rels is None else [rel for rel in rels.iter("{%s}Relationship" % REL_NS)
-                                       if rel.get("Type", "").endswith("/relationships/styles")]
+    targets = [rel for rel in rels if rel.get("Type", "").endswith("/relationships/styles")]
     if not targets:
         stray = posixpath.join(folder, "styles.xml")
         if stray in zf.namelist():
@@ -204,10 +216,9 @@ def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str
     if len(targets) > 1:
         return None, "it references more than one styles part"
     rel = targets[0]
-    target = rel.get("Target", "")
     if rel.get("TargetMode") == "External":
-        return None, f"its styles are stored outside the file ({target})"
-    name = posixpath.normpath(target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target))
+        return None, f"its styles are stored outside the file ({rel.get('Target', '')})"
+    name = _target(part, rel)
     try:
         styles = _read_zip_xml(zf, name)
     except Exception as exc:
@@ -215,6 +226,55 @@ def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str
     if styles is None:
         return None, f"its styles part {name} is referenced but missing"
     return styles, None
+
+
+def _header_footer_text(zf: zipfile.ZipFile, part: str) -> tuple[int, str, bool]:
+    """(header/footer parts containing text, first such text, any part unreadable).
+
+    Headers and footers are not checked; this only lets the report say so
+    when they contain text."""
+    count, first, unreadable = 0, "", False
+    try:
+        rels = _relationships(zf, part)
+    except Exception:
+        return 0, "", True
+    for rel in rels:
+        kind = rel.get("Type", "")
+        if not kind.endswith(("/relationships/header", "/relationships/footer")):
+            continue
+        if rel.get("TargetMode") == "External":
+            unreadable = True
+            continue
+        try:
+            root = _read_zip_xml(zf, _target(part, rel))
+        except Exception:
+            root = None
+        if root is None:
+            unreadable = True
+            continue
+        text = normalize(" ".join(t.text or "" for t in root.iter(_w("t"))))
+        if text:
+            count += 1
+            first = first or text
+    return count, first, unreadable
+
+
+SYMBOL_FONTS = {"symbol", "wingdings", "wingdings 2", "wingdings 3", "webdings", "zapf dingbats",
+                "marlett", "mt extra"}
+
+
+def _symbol_fonts(*roots: ET.Element | None) -> list[str]:
+    """Symbol fonts set anywhere in the given XML (direct formatting or styles)."""
+    found = set()
+    for root in roots:
+        if root is None:
+            continue
+        for el in root.iter(_w("rFonts")):
+            for attr in ("ascii", "hAnsi", "cs", "eastAsia"):
+                name = el.get(_w(attr))
+                if name and name.strip().lower() in SYMBOL_FONTS:
+                    found.add(name.strip())
+    return sorted(found)
 
 
 class _StyleInfo:
@@ -437,6 +497,7 @@ def _read_docx(path: str, name: str, result: ReadResult) -> None:
             part = _main_part_name(zf)
             root = _read_zip_xml(zf, part)
             styles, styles_problem = _load_styles(zf, part)
+            hf_count, hf_text, hf_unreadable = _header_footer_text(zf, part)
     except zipfile.BadZipFile:
         error("Unreadable input", "is not a valid .docx file. It may be damaged, password-protected, "
               "or an older .doc file renamed to .docx.")
@@ -507,7 +568,17 @@ def _read_docx(path: str, name: str, result: ReadResult) -> None:
     if counts.get("generated"):
         error("Unsupported content", "contains automatic page-number or date text that is not extracted.")
     if counts.get("image"):
-        note(f"contains {counts['image']} picture/drawing/object(s); images are not checked.")
+        note(f"contains {counts['image']} picture(s), drawing(s), chart(s) or embedded object(s); "
+             "they are not checked, including any text inside them (e.g. SmartArt or chart labels).")
+    if hf_count:
+        note(f"has {hf_count} header/footer part(s) containing text (e.g. \"{_excerpt(hf_text, 50)}\"); "
+             "headers and footers are not checked.")
+    elif hf_unreadable:
+        note("has header/footer parts that could not be inspected; headers and footers are not checked.")
+    fonts = _symbol_fonts(body, styles)
+    if fonts:
+        note(f"uses symbol font(s) ({', '.join(fonts)}). Text in a symbol font is compared as the "
+             "letters stored in the file, not as the symbols a reader sees.")
     if counts.get("comment"):
         note(f"contains {counts['comment']} comment(s); comments are not part of the checked text.")
     if counts.get("field"):

@@ -15,8 +15,9 @@ from difflib import SequenceMatcher
 from .findings import DIFFERENCE, ERROR, NOTE, Finding, Paragraph
 
 EXCERPT = 160
-PAIR_THRESHOLD = 0.6      # word-level similarity needed to show two paragraphs side by side
-PAIR_WINDOW = 12          # how far ahead to look for a paragraph's edited counterpart
+PAIR_THRESHOLD = 0.5      # similarity needed to show two paragraphs side by side as a change
+PAIR_WINDOW = 12          # alignment band half-width (paragraphs)
+PAIR_MAX_CELLS = 300_000  # alignment work limit before switching to a narrower band
 MAX_CHANGES_LISTED = 6
 
 
@@ -83,11 +84,21 @@ def describe_changes(expected: str, actual: str) -> list[str]:
     tokens, so a punctuation-only change is named precisely.
     """
     et, at = list(_TOKEN.finditer(expected)), list(_TOKEN.finditer(actual))
+    ek, ak = [m.group() for m in et], [m.group() for m in at]
+    # Match the unchanged start and end first (linear); only the middle needs
+    # the slower sequence comparison. A typical copy-edit touches a few words.
+    p = 0
+    while p < min(len(ek), len(ak)) and ek[p] == ak[p]:
+        p += 1
+    s = 0
+    while s < min(len(ek), len(ak)) - p and ek[-1 - s] == ak[-1 - s]:
+        s += 1
     changes = []
-    for tag, i1, i2, j1, j2 in SequenceMatcher(None, [m.group() for m in et], [m.group() for m in at],
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, ek[p:len(ek) - s], ak[p:len(ak) - s],
                                                autojunk=False).get_opcodes():
         if tag == "equal":
             continue
+        i1, i2, j1, j2 = i1 + p, i2 + p, j1 + p, j2 + p
         e = expected[et[i1].start(): et[i2 - 1].end()] if i2 > i1 else ""
         a = actual[at[j1].start(): at[j2 - 1].end()] if j2 > j1 else ""
         if not (e.strip() and a.strip()) and any(ch.isalnum() for ch in e + a):
@@ -108,7 +119,7 @@ def describe_changes(expected: str, actual: str) -> list[str]:
     return changes
 
 
-def pinpoint(expected: str, actual: str) -> tuple[str, str, str]:
+def pinpoint(expected: str, actual: str, changes: list[str] | None = None) -> tuple[str, str, str]:
     """Return (expected excerpt, actual excerpt, change summary) around the change.
 
     The excerpts mark the changed region with [[ ]]; a long changed region is
@@ -145,45 +156,99 @@ def pinpoint(expected: str, actual: str) -> tuple[str, str, str]:
                 + text[mid_end:end] + ("\u2026" if end < len(text) else ""))
 
     return (window(expected, len(expected) - s), window(actual, len(actual) - s),
-            "; ".join(describe_changes(expected, actual)))
+            "; ".join(describe_changes(expected, actual) if changes is None else changes))
+
+
+def _features(text: str) -> frozenset:
+    """Words, punctuation marks and adjacent pairs of them (case-folded)."""
+    tokens = [m.group().casefold() for m in _TOKEN.finditer(text) if not m.group().isspace()]
+    return frozenset(tokens) | frozenset(zip(tokens, tokens[1:]))
 
 
 def _similarity(a: str, b: str) -> float:
-    """Word-level similarity (0..1). Used only to choose what to show side by side."""
-    aw, bw = a.split(), b.split()
-    if not aw or not bw:
+    """Similarity 0..1 (Dice overlap of word/word-pair sets).
+
+    Used only to choose which paragraphs to show side by side; it never
+    decides whether text matches.
+    """
+    fa, fb = _features(a), _features(b)
+    if not fa or not fb:
         return 0.0
-    if 2 * min(len(aw), len(bw)) / (len(aw) + len(bw)) <= PAIR_THRESHOLD:
-        return 0.0  # upper bound of the ratio: it cannot exceed the threshold, skip the work
-    return SequenceMatcher(None, aw, bw, autojunk=False).ratio()
+    return 2 * len(fa & fb) / (len(fa) + len(fb))
+
+
+def _band(n: int, m: int) -> list[tuple[int, int]]:
+    """For each row i (approved paragraphs used), the range of k (manuscript
+    paragraphs used) the alignment may visit. The band always contains the
+    start (0, 0) and the end (n, m) and is connected, so a path exists."""
+    d = m - n
+    rows = [(max(0, i + min(0, d) - PAIR_WINDOW), min(m, i + max(0, d) + PAIR_WINDOW)) for i in range(n + 1)]
+    if sum(hi - lo + 1 for lo, hi in rows) > PAIR_MAX_CELLS:
+        # Very unequal sizes: follow the scaled diagonal instead, then widen
+        # rows where needed so consecutive rows stay connected.
+        rows = [(max(0, i * m // n - PAIR_WINDOW), min(m, -(-i * m // n) + PAIR_WINDOW)) for i in range(n + 1)]
+        rows = [(lo, max(hi, rows[i + 1][0]) if i < n else hi) for i, (lo, hi) in enumerate(rows)]
+    return rows
 
 
 def _align_block(exp: list[Paragraph], act: list[Paragraph]):
-    """Pair up paragraphs of a replaced block for display (monotonic, greedy).
+    """Pair up the paragraphs of a replaced block for display.
 
-    Each approved paragraph is matched with the most similar manuscript
-    paragraph within a short look-ahead window, so the work grows linearly
-    with chapter length (a fully copy-edited chapter stays fast).
+    Order-preserving optimal alignment (dynamic programming): choose the
+    pairs that maximise the total similarity, pairing only paragraphs at
+    least PAIR_THRESHOLD similar; the rest are shown as missing or added.
+    Unlike a greedy choice, a paragraph cannot take a near-identical
+    neighbour's counterpart when that leaves the neighbour unpaired. The
+    search is limited to a band, so the work grows linearly with length.
     """
-    if len(exp) == len(act) == 1:
+    n, m = len(exp), len(act)
+    if n == m == 1:
         return [("changed", exp[0], act[0])]
+    if not n or not m:
+        return [("missing", e) for e in exp] + [("added", a) for a in act]
+    fe = [_features(p.text) for p in exp]
+    fa = [_features(p.text) for p in act]
+    band = _band(n, m)
+    neg = float("-inf")
+    score: list[dict[int, float]] = [{} for _ in range(n + 1)]
+    move: list[dict[int, str]] = [{} for _ in range(n + 1)]
+    for i in range(n + 1):
+        lo, hi = band[i]
+        prev = score[i - 1] if i else None
+        row, how = score[i], move[i]
+        for k in range(lo, hi + 1):
+            if i == 0 and k == 0:
+                row[k], how[k] = 0.0, ""
+                continue
+            best, step = neg, ""
+            if i and k:
+                diag = prev.get(k - 1, neg)
+                if diag > neg and fe[i - 1] and fa[k - 1]:
+                    w = 2 * len(fe[i - 1] & fa[k - 1]) / (len(fe[i - 1]) + len(fa[k - 1]))
+                    if w >= PAIR_THRESHOLD:
+                        best, step = diag + w, "pair"
+            if i and prev.get(k, neg) > best:
+                best, step = prev[k], "missing"
+            if k and row.get(k - 1, neg) > best:
+                best, step = row[k - 1], "added"
+            if step:
+                row[k], how[k] = best, step
+    if m not in move[n]:  # cannot happen with a connected band; never fail the report over display
+        return [("missing", e) for e in exp] + [("added", a) for a in act]
     events = []
-    j = 0
-    for e in exp:
-        best, best_ratio = None, PAIR_THRESHOLD
-        for k in range(j, min(len(act), j + PAIR_WINDOW)):
-            ratio = _similarity(e.text, act[k].text)
-            if ratio > best_ratio:
-                best, best_ratio = k, ratio
-                if ratio >= 0.9:
-                    break  # clearly the same paragraph, lightly edited
-        if best is None:
-            events.append(("missing", e))
-            continue
-        events.extend(("added", a) for a in act[j:best])
-        events.append(("changed", e, act[best]))
-        j = best + 1
-    events.extend(("added", a) for a in act[j:])
+    i, k = n, m
+    while i or k:
+        step = move[i][k]
+        if step == "pair":
+            events.append(("changed", exp[i - 1], act[k - 1]))
+            i, k = i - 1, k - 1
+        elif step == "missing":
+            events.append(("missing", exp[i - 1]))
+            i -= 1
+        else:
+            events.append(("added", act[k - 1]))
+            k -= 1
+    events.reverse()
     return events
 
 
@@ -393,10 +458,11 @@ class Comparer:
             ev = events[i]
             if ev[0] == "changed":
                 _, e, a = ev
-                ex, ac, _ = pinpoint(e.text, a.text)
+                changes = describe_changes(e.text, a.text)
+                ex, ac, _ = pinpoint(e.text, a.text, changes)
                 self.add(DIFFERENCE, "Changed passage", "Approved paragraph differs in the manuscript.", u,
                          source=f"{u.source_name}, {e.location}", manuscript=f"{self.name}, {a.location}",
-                         expected=ex, actual=ac, details=describe_changes(e.text, a.text))
+                         expected=ex, actual=ac, details=changes)
                 i += 1
                 continue
             if ev[0] == "breaks":

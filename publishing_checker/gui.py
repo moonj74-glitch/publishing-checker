@@ -8,7 +8,9 @@ command-line tool works without it.
 from __future__ import annotations
 
 import os
+import queue
 import sys
+import threading
 
 from .check import DIFFERENCES, INCOMPLETE, PASS, run_check
 from .report import render
@@ -37,7 +39,8 @@ def main() -> int:
     root.title("Publishing Checker")
     root.geometry("900x650")
     root.minsize(600, 400)
-    state = {"result": None, "text": ""}
+    state = {"result": None, "text": "", "busy": False}
+    finished: queue.Queue = queue.Queue()   # worker thread -> window: (inputs, result, text, error)
 
     manifest_var = tk.StringVar()
     manuscript_var = tk.StringVar()
@@ -105,27 +108,59 @@ def main() -> int:
     manifest_var.trace_add("write", inputs_changed)
     manuscript_var.trace_add("write", inputs_changed)
 
+    def current_inputs() -> tuple[str, str]:
+        return manifest_var.get().strip(), manuscript_var.get().strip()
+
     def run() -> None:
-        manifest, manuscript = manifest_var.get().strip(), manuscript_var.get().strip()
-        if not manifest or not manuscript:
+        if state["busy"]:
+            return
+        inputs = current_inputs()
+        if not all(inputs):
             messagebox.showwarning("Publishing Checker", "Please choose both files first.")
             return
+        # The check runs on a worker thread so the window stays responsive on
+        # large or heavily changed books. The worker never touches Tk; it hands
+        # its result to the window through a queue polled with root.after().
+        state["busy"], state["result"] = True, None
+        save_button.configure(state="disabled")
+        run_button.configure(state="disabled")
+        status_var.set("Checking... (a long or heavily changed book can take a minute)")
+        status_label.configure(fg="black")
+        show("Checking...")
         root.config(cursor="watch")
-        root.update_idletasks()
+
+        def work() -> None:
+            try:
+                result = run_check(*inputs)
+                finished.put((inputs, result, render(result), None))
+            except Exception as exc:  # reported in the window, never as a pass
+                finished.put((inputs, None, "", exc))
+
+        threading.Thread(target=work, name="publishing-check", daemon=True).start()
+        root.after(100, collect)
+
+    def collect() -> None:
         try:
-            result = run_check(manifest, manuscript)
-            text = render(result)
-        except Exception as exc:  # never show a stale or partial report as a result
-            state["result"] = None
-            save_button.configure(state="disabled")
-            show(f"ERROR - the check stopped unexpectedly: {exc!r}\nThis is NOT a pass.")
+            inputs, result, text, error = finished.get_nowait()
+        except queue.Empty:
+            root.after(100, collect)
+            return
+        state["busy"] = False
+        run_button.configure(state="normal")
+        root.config(cursor="")
+        if error is not None:  # never show a stale or partial report as a result
+            show(f"ERROR - the check stopped unexpectedly: {error!r}\nThis is NOT a pass.")
             status_var.set("ERROR - CHECK INCOMPLETE")
             status_label.configure(fg=STATUS_COLORS[INCOMPLETE])
             return
-        finally:
-            root.config(cursor="")
-        state["result"], state["text"] = result, text
         show(text)
+        if current_inputs() != inputs:
+            # The files were changed while the check ran: this report describes
+            # the previous selection, so it must not be saved as if it were current.
+            status_var.set("Files changed while checking - click Run check again.")
+            status_label.configure(fg="black")
+            return
+        state["result"], state["text"] = result, text
         status_var.set(f"Result: {STATUS_TEXT[result.status]}")
         status_label.configure(fg=STATUS_COLORS[result.status])
         save_button.configure(state="normal")
