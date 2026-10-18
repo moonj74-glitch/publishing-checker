@@ -72,7 +72,7 @@ class RoutesToPass(BookTestCase):
     def test_manuscript_with_footnote(self):
         lines = book_lines()
         lines[1] = f'<w:p><w:r><w:t>{lines[1]}</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>'
-        self.assertResult(self.docx(lines), "ERROR", "Unsupported content")
+        self.assertResult(self.docx(lines), "ERROR", "Native footnotes/endnotes")
 
     # ------------------------------------------------ text: DIFFERENCES
     def test_omitted_chapter(self):
@@ -115,7 +115,8 @@ class RoutesToPass(BookTestCase):
     def test_header_text_is_named_not_silently_passed(self):
         header = f'<w:hdr {W_NS}><w:p><w:r><w:t>RUNNING HEAD</w:t></w:r></w:p></w:hdr>'
         result = self.docx(book_lines(), doc_rels=HEADER_RELS, extra_parts={"word/header1.xml": header})
-        self.assertResult(result, "PASS")
+        self.assertResult(result, "PASS (LIMITED COVERAGE)")
+        self.assertEqual(result.exit_code, 0)
         self.assertIn("headers and footers are not checked", self.uncovered(result))
 
     def test_symbol_font_is_named(self):
@@ -123,14 +124,14 @@ class RoutesToPass(BookTestCase):
         lines[1] = (f'<w:p><w:r><w:rPr><w:rFonts w:ascii="Wingdings" w:hAnsi="Wingdings"/></w:rPr>'
                     f'<w:t>{lines[1]}</w:t></w:r></w:p>')
         result = self.docx(lines)
-        self.assertResult(result, "PASS")
+        self.assertResult(result, "PASS (LIMITED COVERAGE)")
         self.assertIn("symbol font(s) (Wingdings)", self.uncovered(result))
 
     def test_image_is_named(self):
         lines = book_lines()
         lines[1] = f'<w:p><w:r><w:t>{lines[1]}</w:t></w:r><w:r><w:drawing/></w:r></w:p>'
         result = self.docx(lines)
-        self.assertResult(result, "PASS")
+        self.assertResult(result, "PASS (LIMITED COVERAGE)")
         self.assertIn("including any text inside them", self.uncovered(result))
 
     def test_table_layout_is_not_compared_but_named(self):
@@ -139,8 +140,11 @@ class RoutesToPass(BookTestCase):
         cells = "".join(f"<w:tc><w:p><w:r><w:t>{t}</w:t></w:r></w:p></w:tc>" for t in lines[1:4])
         lines[1:4] = [f"<w:tbl><w:tr>{cells}</w:tr></w:tbl>"]
         result = self.docx(lines)
-        self.assertResult(result, "PASS")
-        self.assertIn("table(s)", self.uncovered(result))
+        self.assertResult(result, "PASS")                  # table text is compared: full PASS
+        text = render(result)
+        self.assertNotIn("Not covered by this PASS", text)
+        self.assertIn("Compared, with caveats:", text)
+        self.assertIn("table(s)", text)
 
     # ------------------------------ PASS by documented normalization only
     def test_documented_equivalences(self):

@@ -1,7 +1,9 @@
 # publishing-checker
 
 An **offline** checker that compares the chapter files you have **approved** with an **assembled
-manuscript** and tells you whether the manuscript's text matches them exactly. It reports:
+manuscript** and tells you whether the manuscript's text matches them, exactly except for the few
+documented normalizations (spacing, invisible characters, Unicode composition; see section 5). It
+reports:
 
 - missing chapters, chapters in the wrong order, and chapters that appear twice;
 - missing, added, changed, moved and duplicated paragraphs (with "expected" and "actual" excerpts);
@@ -11,8 +13,10 @@ manuscript** and tells you whether the manuscript's text matches them exactly. I
 It never edits, renames or moves your files. It runs entirely on your computer: no internet, no AI
 service, no cost per check. It needs only Python (standard library, nothing extra to install).
 
-> The checker compares **text only**. A PASS does not mean the book is ready to publish: formatting,
-> layout, images, footnotes, headers/footers and citations are not checked. See [Limitations](#10-limitations).
+> The checker compares **main-body text only**. A PASS does not certify formatting, factual
+> accuracy, that you listed the right source versions, or that the book is ready to publish.
+> Content it does not read (headers/footers, comments, pictures and text inside them) is named in
+> the report but not verified. See [What a PASS proves](#what-a-pass-proves-and-what-it-does-not).
 
 ---
 
@@ -181,40 +185,61 @@ has it the same number of times in the same places; an extra copy is reported as
 
 | Result | Meaning | Exit code |
 |---|---|---|
-| **PASS** | All headings, the chapter order and every non-empty paragraph match exactly (see below for what this does and does not prove). | 0 |
+| **PASS** | The supported text matches: all headings, the chapter order and every non-empty paragraph, after the documented normalization. No content outside the checked text was detected in the files. | 0 |
+| **PASS (LIMITED COVERAGE)** | The supported text matches, **but** the files also contain content that was not checked (pictures/drawings/objects, headers or footers with text, comments, symbol fonts). The report lists it under "Not covered by this PASS". | 0 |
 | **DIFFERENCES** | The check ran completely and found differences (listed with locations). | 1 |
-| **ERROR - CHECK INCOMPLETE** | Something could not be read or checked reliably (missing/unreadable file, bad manifest, unsupported Word feature, ambiguous headings, report not saved…). Never a pass. Any differences found are still listed. | 2 |
+| **ERROR - CHECK INCOMPLETE** | Something could not be read or checked reliably (missing/unreadable file, bad manifest, unsupported Word feature such as native footnotes, ambiguous headings, an input that changed during the check, a report that could not be saved…). Never a pass. Any differences found are still listed. | 2 |
 
 Locations: "paragraph N" counts non-blank paragraphs from the start of the file; `.txt` locations
 also give line numbers, and table text gives table/row/cell.
 
+**For scripts (machine-readable behaviour).** Use the exit status: 0 = a PASS of either kind,
+1 = differences, 2 = error. The report's last line is exactly one of `RESULT: PASS`,
+`RESULT: PASS (LIMITED COVERAGE)`, `RESULT: DIFFERENCES` or `RESULT: ERROR`.
+*Compatibility with 1.2.0:* exit statuses are unchanged. A file that 1.2.0 reported as
+`RESULT: PASS` while listing content it had not checked now ends with
+`RESULT: PASS (LIMITED COVERAGE)`, so a script that compares the last line with `RESULT: PASS`
+exactly must also accept the new form (or simply use the exit status). The report also has a new
+INPUTS CHECKED section, and the per-chapter overview says "text matches" instead of "OK".
+
 ### What a PASS proves, and what it does not
 
-A PASS means all of the following were true for this manifest and manuscript:
+A PASS (of either kind) means all of the following were true **for the file contents read during
+the check** (their SHA-256 fingerprints are listed in the report's INPUTS CHECKED section):
 
 1. The manifest was valid (version, settings, unique headings, one file per chapter).
-2. Every listed source file, the front matter file (if any) and the manuscript were read
-   completely by the supported readers. That means correct encoding and none of: tracked changes,
-   hidden text, text boxes, footnotes/endnotes, equations, inserted symbols, automatic numbering,
-   generated page/date text, unreadable styles, or text stored where the reader does not look.
-3. After the normalization in section 5, the manuscript's sequence of non-empty paragraphs is
-   exactly the approved front matter, then each chapter's exact heading followed by its approved
-   paragraphs, in manifest order. Nothing is missing, added, duplicated, moved or changed, so
-   protected chapters are unchanged too.
+2. The **supported text** of every listed source file, the front matter file (if any) and the
+   manuscript was extracted without any detected loss. That means correct encoding and none of:
+   tracked changes, hidden text, text boxes, native footnotes/endnotes, equations, inserted
+   symbols, automatic numbering, generated page/date text, unreadable styles, or text stored
+   where the reader does not look. Content outside the supported coverage (below) is **not read**.
+   When it is detected, the result is PASS (LIMITED COVERAGE) and the content is listed.
+3. After the normalization in section 5 (so not necessarily byte-for-byte), the manuscript's
+   sequence of non-empty paragraphs is exactly the approved front matter, then each chapter's
+   exact heading followed by its approved paragraphs, in manifest order. Nothing is missing,
+   added, duplicated, moved or changed, so protected chapters are unchanged too.
 4. An independent final comparison confirmed the whole manuscript text equals the whole approved
    text. The detailed chapter analysis cannot produce a PASS on its own.
+5. No input file changed while it was being checked (each is fingerprinted again at the end).
 
 A PASS does **not** establish:
 
 - that the manifest lists the right, approved versions of the chapters (the manifest is trusted);
+- that the files are still the same now: a file edited after the check is not covered, and saving
+  that report is refused;
 - anything about content that is not read: headers and footers, comments, pictures, drawings,
-  charts, SmartArt and embedded objects, including text inside them. When a file contains such
-  content, the report lists it under "Not covered by this PASS";
+  charts, SmartArt and embedded objects, including text inside them;
 - formatting or layout: bold/italics, fonts (text in a symbol font such as Wingdings is compared
-  as letters, and a note says so), all-caps display, white or tiny text, paragraph marks hidden by
-  formatting, table layout, page/section breaks and empty paragraphs;
-- that field results are up to date (they are compared as last saved), or spelling, grammar,
-  citations, EPUB or print validity, or fitness for publication.
+  as letters, and the result is limited coverage), all-caps display, white or tiny text, paragraph
+  marks hidden by formatting, table layout, page/section breaks and empty paragraphs;
+- factual accuracy, that field results are up to date (they are compared as last saved),
+  spelling, grammar, citations, EPUB or print validity, or readiness for publication.
+
+**Notes and footnotes.** Native Word footnotes and endnotes (References > Insert Footnote/Endnote)
+store their text outside the main text; this version does not compare them, so a file that has
+any stops the check with an ERROR. Notes typed as **ordinary paragraphs** (for example a "Notes"
+section at the end of a chapter, or numbered note lines) are normal text and are compared like
+any other paragraph.
 
 ## 7. Supported formats
 
@@ -224,14 +249,14 @@ A PASS does **not** establish:
   hyperlinks, content controls, field results, tabs/line breaks (as spaces), non-breaking hyphens
   (as `-`). **Tables** are included in reading order, row by row and cell by cell, and a NOTE says so.
 - **ERROR (cannot pass)** in a `.docx`: tracked changes (accept or reject them first), hidden text,
-  text boxes/shapes with text, footnotes/endnotes, equations, Insert-Symbol characters, automatic
+  text boxes/shapes with text, native footnotes/endnotes, equations, Insert-Symbol characters, automatic
   list/heading numbering, embedded documents, automatic page/date text, and any other text stored
   where the reader does not look. Hidden text and numbering are detected whether they are applied
   directly or come from styles: document defaults, the default paragraph/character style, inherited
   (`basedOn`) styles and table styles. The styles are found through the document's own
   relationships; a styles part that is missing or unreadable is an ERROR. This check is deliberately
   cautious, so a style that switches hidden text on and then off again is still reported.
-- **NOTE only** (content present but not checked; a PASS lists it under "Not covered by this PASS"):
+- **Not checked** (the result becomes PASS (LIMITED COVERAGE) and lists it under "Not covered by this PASS"):
   pictures, drawings, charts and embedded objects (including any text in them), headers and footers
   that contain text, comments, and symbol fonts. Informational notes also mark tables (text
   compared, layout not) and fields (compared as last saved).
@@ -246,7 +271,10 @@ By default nothing is written: the report is only shown. A report is saved only 
 - an existing file is never replaced unless you explicitly allow it (`--overwrite-report`, or
   confirming the replace question in the save dialog);
 - the manifest, the approved sources and the manuscript can **never** be replaced, even with
-  permission (also checked through links and alternative spellings of the same path).
+  permission (also checked through links and alternative spellings of the same path);
+- if any input file changed after it was checked (its SHA-256 fingerprint differs), the report is
+  **not saved**: run the check again. The window also notices edited inputs within a few seconds
+  (by size and modification time) and disables **Save report...**.
 
 ## 9. Running the tests
 
@@ -261,15 +289,26 @@ clean pass, missing/duplicated/misordered chapters, duplicated and legitimately 
 protected changes, whitespace-only variation, wording/punctuation/case changes, paragraph breaks,
 front matter, TXT vs DOCX and DOCX vs DOCX, each unsupported DOCX feature, invalid manifests and
 files, report-saving safety, exit codes, the example folder, the chapter overview, contents pages,
-speed on fully edited chapters, manifest path hints, and the window's button logic (with a stand-in
-for Tkinter), paragraph pairing, and an audit of every route to PASS.
+speed on fully edited chapters, manifest path hints, the window's logic (with a stand-in for
+Tkinter), paragraph pairing against exhaustive and unbanded reference solutions, input files
+changed during or after a check, the qualified PASS wording, and an audit of every route to PASS.
 `python tools/make_example.py` regenerates the example `.docx` files.
 
+**Real-window test.** `py -3 -B tools\gui_selftest.py` (Windows) or `python3 -B tools/gui_selftest.py`
+opens the actual window and drives it automatically. It covers invalid then valid input,
+responsiveness during a 3-second check, Ctrl+C copying, saving, cancelling, overwriting and refusing
+to overwrite an input, input files edited after and during a check, changing the selected file
+mid-check, and closing the window mid-check. It uses artificial files in a temporary folder whose
+path has spaces and non-ASCII characters. It prints PASS/FAIL per item and exits 0 only if all
+pass. It cannot judge how the window looks or click the native file dialogs (it supplies their
+answers itself).
+
 `python -B tools/benchmark.py` times the check on artificial books in a temporary folder and verifies
-each result. Measured for version 1.2.0 on Linux (cloud machine, 4 CPUs, Python 3.11): a clean
+each result. Measured for version 1.3.0 on Linux (cloud machine, 4 CPUs, Python 3.11): a clean
 120,000-word book (40 chapters, `.docx` sources and manuscript) checked in about 0.1 s; with every
 paragraph edited, about 0.6 s, with all 1,200 changes correctly identified. A 300,000-word book with
-about ten edits in every paragraph took about 12 s. Times on other computers will differ.
+about ten edits in every paragraph took about 12 s (the window stays responsive meanwhile). Times on
+other computers will differ.
 
 ### Verified on Windows
 
@@ -286,9 +325,24 @@ September 27, 2026, on Windows with Python 3.14.7 / Tk 9.0:
 The expanded 110-test suite was also verified on Windows: 108 passed and the same 2 expected tests
 were skipped.
 
-These Windows results are for version 1.0.0. Versions 1.1.0 and 1.2.0 have so far been tested on
-Linux only, so the launchers, the real window (including the background check), native file dialogs
-and Windows paths are **not yet verified on Windows** for those versions.
+These Windows results are for version 1.0.0. Versions 1.1.0 to 1.3.0 have **not yet been verified
+on Windows**. That covers the launchers, the real window with its background check, the native file
+dialogs, and Windows paths.
+
+For version 1.3.0 the real window was tested on **Linux** (Python 3.12.3, Tk 8.6.14, virtual
+display) with `tools/gui_selftest.py`: all 9 items passed, and the longest pause of the window
+during a 3-second check was about 25 ms. This is evidence for the window logic, not for Windows.
+
+**To verify on Windows** (about five minutes), in the extracted folder:
+
+1. Double-click `Run Example Check.bat`: expect PASS (exit 0), then DIFFERENCES with 4 findings.
+2. In Command Prompt: `py -3 -B -m unittest discover -s tests -t .` (or `python` instead of
+   `py -3`): expect OK, with skips only for symbolic links and the missing-Tkinter test.
+3. `py -3 -B tools\gui_selftest.py`: expect "9 passed, 0 failed".
+4. Double-click `Start Publishing Checker.bat`. Check the example: Browse to `example\manifest.json`
+   and `example\assembled_clean.docx`, click Run check, select some report text and press Ctrl+C
+   (paste it into Notepad), click Save report..., Cancel, Save again, confirm that the native
+   dialog works and the file is written. Close the window while a check is running.
 
 ## 10. Limitations
 
@@ -308,6 +362,12 @@ and Windows paths are **not yet verified on Windows** for those versions.
   the report but not compared; footnotes/endnotes stop the check with an ERROR.
 - Very short paragraphs that were heavily rewritten may be shown as one missing and one added
   paragraph instead of as a change. They are still reported as differences.
+- Which approved paragraph is shown next to which manuscript paragraph is chosen by an alignment
+  that is exact (maximum total similarity of order-preserving pairs) for blocks of up to about
+  500 x 500 paragraphs. Larger blocks are searched only near the diagonal, so far-shifted pairs may be
+  shown as missing + added. This affects only how differences are described, never PASS or FAIL.
+- The window notices edited input files by size and modification time every 2 seconds; saving
+  always re-checks the exact SHA-256 fingerprints.
 - The window's visual appearance and the native file dialogs have not been visually verified.
   See "Verified on Windows" above for what has been checked.
 
@@ -320,4 +380,5 @@ and Windows paths are **not yet verified on Windows** for those versions.
 | `tests/` | Automated tests and a tiny `.docx` builder for artificial test files. |
 | `tools/make_example.py` | Regenerates the example `.docx` files. |
 | `tools/benchmark.py` | Times the check on artificial books (temporary folder only) and verifies the results. |
+| `tools/gui_selftest.py` | Drives the real window automatically (temporary folder only) and prints PASS/FAIL per item. |
 | `Start Publishing Checker.bat`, `Run Example Check.bat` | Double-click launchers for Windows. |

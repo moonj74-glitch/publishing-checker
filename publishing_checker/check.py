@@ -8,12 +8,24 @@ from dataclasses import dataclass, field
 from .compare import Comparer, Unit, consistency_guard, excerpt, whole_text_check
 from .findings import DIFFERENCE, ERROR, Finding
 from .manifest import Manifest, load_manifest
-from .readers import read_document
+from .readers import NOT_CHECKED, fingerprint, read_document
 
 PASS = "PASS"
+PASS_LIMITED = "PASS (LIMITED COVERAGE)"   # text matches; some content in the files was not checked
 DIFFERENCES = "DIFFERENCES"
 INCOMPLETE = "ERROR"
-EXIT_CODES = {PASS: 0, DIFFERENCES: 1, INCOMPLETE: 2}
+# Both PASS forms exit 0 (compatible with version 1.2); the report's last line tells them apart.
+EXIT_CODES = {PASS: 0, PASS_LIMITED: 0, DIFFERENCES: 1, INCOMPLETE: 2}
+
+
+@dataclass
+class InputRecord:
+    """One input file exactly as it was read for this check."""
+    role: str      # "Manifest", "Front matter", "Chapter 3 source", "Manuscript"
+    path: str      # absolute path
+    display: str   # name shown in the report
+    size: int
+    sha256: str    # fingerprint of the bytes that were parsed
 
 
 @dataclass
@@ -28,6 +40,7 @@ class CheckResult:
     manuscript_paragraphs: int = 0
     compared: bool = False
     detailed: bool = False   # True when the chapter-by-chapter analysis ran
+    inputs: list[InputRecord] = field(default_factory=list)
 
     @property
     def status(self) -> str:
@@ -37,7 +50,13 @@ class CheckResult:
             return DIFFERENCES
         if not self.compared:  # never PASS unless a comparison really ran
             return INCOMPLETE
+        if any(f.kind == NOT_CHECKED for f in self.findings):
+            return PASS_LIMITED
         return PASS
+
+    @property
+    def passed(self) -> bool:
+        return self.status in (PASS, PASS_LIMITED)
 
     @property
     def exit_code(self) -> int:
@@ -62,13 +81,37 @@ def _same_file(a: str, b: str) -> bool:
         return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
+def changed_inputs(result: CheckResult) -> list[InputRecord]:
+    """Inputs whose current contents differ from what this check read
+    (including files that are now missing or unreadable)."""
+    return [rec for rec in result.inputs if fingerprint(rec.path) != rec.sha256]
+
+
 def run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
-    manifest_path = os.path.abspath(manifest_path)
-    manuscript_path = os.path.abspath(manuscript_path)
+    """Run the check. Every input is read once and fingerprinted (SHA-256);
+    if any input's contents differ by the end of the check, the result is an
+    ERROR, because the files may have been read in an inconsistent state."""
+    result = _run_check(os.path.abspath(manifest_path), os.path.abspath(manuscript_path))
+    changed = changed_inputs(result)
+    if changed:
+        result.findings.append(Finding(ERROR, "Input changed during the check",
+            "These files changed while they were being checked, so the result cannot be relied on: "
+            + ", ".join(rec.display for rec in changed) + ". Run the check again when the files are "
+            "no longer being edited or synchronised."))
+    return result
+
+
+def _record(result: CheckResult, role: str, path: str, display: str, size: int, sha256: str) -> None:
+    if sha256:
+        result.inputs.append(InputRecord(role, path, display, size, sha256))
+
+
+def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
     manifest, findings = load_manifest(manifest_path)
     result = CheckResult(manifest_path, manuscript_path, manifest, list(findings))
     if manifest is None:
         return result
+    _record(result, "Manifest", manifest_path, os.path.basename(manifest_path), manifest.size, manifest.sha256)
 
     headings = {c.heading for c in manifest.chapters}
     units: list[Unit] = []
@@ -77,6 +120,7 @@ def run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
     front_body = []
     if manifest.front_matter_path:
         r = read_document(manifest.front_matter_path, manifest.front_matter_source, manifest.txt_paragraph_breaks)
+        _record(result, "Front matter", manifest.front_matter_path, manifest.front_matter_source, r.size, r.sha256)
         for f in r.findings:
             f.chapter_numbers = [0]
         result.findings += r.findings
@@ -92,6 +136,7 @@ def run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
         label = f'"{ch.heading}" (manifest entry {ch.number})'
         result.sources.append((ch.number, ch.heading, ch.source, ch.protected))
         r = read_document(ch.path, ch.source, manifest.txt_paragraph_breaks)
+        _record(result, f"Chapter {ch.number} source", ch.path, ch.source, r.size, r.sha256)
         for f in r.findings:
             f.chapter_numbers = [ch.number]
         result.findings += r.findings
@@ -130,6 +175,7 @@ def run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
 
     name = os.path.basename(manuscript_path)
     m = read_document(manuscript_path, name, manifest.txt_paragraph_breaks)
+    _record(result, "Manuscript", manuscript_path, name, m.size, m.sha256)
     for f in m.findings:  # readers label the file as a source; this one is the manuscript
         f.manuscript, f.source = f.source, ""
     result.findings += m.findings

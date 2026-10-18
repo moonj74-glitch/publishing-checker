@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from dataclasses import dataclass
@@ -33,6 +34,8 @@ class Manifest:
     front_matter_source: str | None
     front_matter_path: str | None
     chapters: list[ChapterSpec]
+    sha256: str = ""   # fingerprint of the manifest bytes that were parsed
+    size: int = -1
 
     def input_paths(self) -> list[str]:
         paths = [self.path] + [c.path for c in self.chapters]
@@ -86,6 +89,7 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
+        digest = hashlib.sha256(raw).hexdigest()
         if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
             err(f"is saved as UTF-16 (\"Unicode\") text. {_SAVE_AS_UTF8}")
             return None, errors
@@ -192,4 +196,5 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
 
     if errors:
         return None, errors
-    return Manifest(os.path.abspath(path), title, include, breaks, front_rel, front_path, chapters), errors
+    return Manifest(os.path.abspath(path), title, include, breaks, front_rel, front_path, chapters,
+                    digest, len(raw)), errors

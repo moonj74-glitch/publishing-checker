@@ -51,6 +51,7 @@ class GuiLogic(BookTestCase):
         tk.Button.side_effect = button
         # root.after(ms, fn) only queues fn; finish() runs the queue like Tk's event loop.
         tk.Tk.return_value.after.side_effect = lambda _ms, fn, *a: self.pending.append(fn)
+        self.watchers = []
         self.box = mock.MagicMock()
         scrolled = mock.MagicMock()
         scrolled.ScrolledText.return_value = self.box
@@ -67,14 +68,30 @@ class GuiLogic(BookTestCase):
         return manifest_var, manuscript_var, cmd
 
     def finish(self, timeout=30):
-        """Run queued root.after callbacks until the background check has reported."""
+        """Run queued root.after callbacks until the background check has reported.
+        The periodic file watcher is set aside (see run_watchers)."""
         deadline = time.monotonic() + timeout
         while self.pending:
             self.assertLess(time.monotonic(), deadline, "check did not finish")
             fn = self.pending.pop(0)
+            if getattr(fn, "__name__", "") == "watch":
+                self.watchers.append(fn)
+                continue
             fn()
             if self.pending:
                 time.sleep(0.005)
+
+    def run_watchers(self):
+        watchers, self.watchers = self.watchers, []
+        for fn in watchers:
+            fn()
+        self.finish()
+
+    def close_window(self):
+        protocol = self.tk.Tk.return_value.protocol
+        name, handler = protocol.call_args.args
+        self.assertEqual(name, "WM_DELETE_WINDOW")
+        handler()
 
     def shown_text(self):
         return self.box.insert.call_args.args[1]
@@ -95,7 +112,7 @@ class GuiLogic(BookTestCase):
         before = tree_snapshot(self.dir)
         self.run_check_now(cmd)
         self.assertIn("RESULT: PASS", self.shown_text())
-        self.assertEqual(self.status(), "Result: PASS")
+        self.assertTrue(self.status().startswith("Result: PASS - supported text matches"))
         self.assertEqual(tree_snapshot(self.dir), before)          # running writes nothing
 
         # Saving over an input is refused even though the dialog "confirmed" it.
@@ -158,7 +175,7 @@ class GuiLogic(BookTestCase):
         b.set(self.write_paragraphs("book.txt", book_lines()))
         self.run_check_now(cmd)
         self.assertIn("RESULT: PASS", self.shown_text())
-        self.assertEqual(self.status(), "Result: PASS")
+        self.assertTrue(self.status().startswith("Result: PASS - supported text matches"))
         self.buttons["Run check"].configure.assert_called_with(state="normal")
 
     def slow_check(self, seconds):
@@ -241,6 +258,99 @@ class GuiLogic(BookTestCase):
         self.assertEqual(kwargs["initialfile"], "Le Phare – manuscrit - check report.txt")
         with open(os.path.join(folder, "rapport – été.txt"), encoding="utf-8") as fh:
             self.assertIn("Le Phare – manuscrit.txt", fh.read())
+
+    # ---------------------------------------------- inputs changed on disk
+    def checked_window(self):
+        manifest = self.make_book()
+        m, b, cmd = self.open_window()
+        m.set(manifest)
+        b.set(self.write_paragraphs("book.txt", book_lines()))
+        self.run_check_now(cmd)
+        self.assertTrue(self.status().startswith("Result: PASS"))
+        return cmd
+
+    def test_manuscript_edited_after_check_is_flagged_by_watcher(self):
+        cmd = self.checked_window()
+        with open(self.path("book.txt"), "a", encoding="utf-8") as fh:
+            fh.write("\nA paragraph added after the check.\n")
+        self.run_watchers()
+        self.assertTrue(self.status().startswith("Input files changed after this check"))
+        self.buttons["Save report..."].configure.assert_called_with(state="disabled")
+        before = tree_snapshot(self.dir)
+        cmd["Save report..."]()                     # nothing current to save
+        self.assertEqual(tree_snapshot(self.dir), before)
+
+    def test_source_edited_after_check_blocks_save_even_if_size_and_time_unchanged(self):
+        # The watcher only compares size and time; saving re-checks SHA-256.
+        cmd = self.checked_window()
+        src = self.path("sources", "ch2.txt")
+        st = os.stat(src)
+        with open(src, encoding="utf-8") as fh:
+            text = fh.read()
+        with open(src, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text.replace("noon", "dawn"))   # same length
+        os.utime(src, ns=(st.st_atime_ns, st.st_mtime_ns))
+        before = tree_snapshot(self.dir)
+        self.tk.filedialog.asksaveasfilename.return_value = self.path("report.txt")
+        cmd["Save report..."]()
+        self.tk.messagebox.showerror.assert_called_once()
+        self.assertIn("ch2.txt", self.tk.messagebox.showerror.call_args.args[1])
+        self.tk.filedialog.asksaveasfilename.assert_not_called()
+        self.assertEqual(tree_snapshot(self.dir), before)
+        self.assertTrue(self.status().startswith("Input files changed after this check"))
+
+    def test_file_edited_while_save_dialog_is_open(self):
+        cmd = self.checked_window()
+        target = self.path("report.txt")
+
+        def dialog(**_kw):
+            with open(self.path("book.txt"), "a", encoding="utf-8") as fh:
+                fh.write("\nEdited while the dialog was open.\n")
+            return target
+        self.tk.filedialog.asksaveasfilename.side_effect = dialog
+        cmd["Save report..."]()
+        self.assertFalse(os.path.exists(target))
+        self.tk.messagebox.showerror.assert_called_once()
+
+    def test_file_edited_during_check_gives_error(self):
+        from publishing_checker import check
+        manifest = self.make_book()
+        m, b, cmd = self.open_window()
+        m.set(manifest)
+        b.set(self.write_paragraphs("book.txt", book_lines()))
+        real = check.read_document
+
+        def read_then_edit(path, *args, **kw):
+            result = real(path, *args, **kw)
+            if path.endswith("book.txt"):            # after the last read, a source is edited
+                with open(self.path("sources", "ch1.txt"), "a", encoding="utf-8") as fh:
+                    fh.write("\nLate edit.\n")
+            return result
+        with mock.patch.object(check, "read_document", side_effect=read_then_edit):
+            self.run_check_now(cmd)
+        self.assertEqual(self.status(), "Result: ERROR - CHECK INCOMPLETE")
+        self.assertIn("Input changed during the check", self.shown_text())
+        self.assertIn("sources/ch1.txt", self.shown_text())
+
+    # ------------------------------------------------------------ closing
+    def test_closing_during_a_check(self):
+        manifest = self.make_book()
+        m, b, cmd = self.open_window()
+        m.set(manifest)
+        b.set(self.write_paragraphs("book.txt", book_lines()))
+        patch, started = self.slow_check(0.5)
+        with patch:
+            cmd["Run check"]()
+            self.assertTrue(started.wait(5))
+            self.close_window()
+            self.tk.Tk.return_value.destroy.assert_called_once()
+            # Regression: pending timers are cancelled, so none fires after the window is gone.
+            self.tk.Tk.return_value.after_cancel.assert_called()
+            inserts = self.box.insert.call_count
+            time.sleep(0.8)                           # the worker finishes after the close
+            self.finish()
+        self.assertEqual(self.box.insert.call_count, inserts)   # its result was discarded
+        self.assertEqual(self.pending, [])
 
 
 if __name__ == "__main__":

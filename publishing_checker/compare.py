@@ -16,8 +16,9 @@ from .findings import DIFFERENCE, ERROR, NOTE, Finding, Paragraph
 
 EXCERPT = 160
 PAIR_THRESHOLD = 0.5      # similarity needed to show two paragraphs side by side as a change
-PAIR_WINDOW = 12          # alignment band half-width (paragraphs)
-PAIR_MAX_CELLS = 300_000  # alignment work limit before switching to a narrower band
+PAIR_EXACT_CELLS = 250_000  # blocks up to this many cells are aligned exactly (about 500 x 500)
+PAIR_WINDOW = 12            # band half-width (paragraphs) for larger blocks
+PAIR_MAX_CELLS = 300_000    # work limit for the offset band before switching to a narrower band
 MAX_CHANGES_LISTED = 6
 
 
@@ -177,10 +178,22 @@ def _similarity(a: str, b: str) -> float:
     return 2 * len(fa & fb) / (len(fa) + len(fb))
 
 
+def alignment_is_exact(n: int, m: int) -> bool:
+    """True when a block of n approved and m manuscript paragraphs is aligned
+    over the full table (exact optimum of the objective in _align_block)."""
+    return (n + 1) * (m + 1) <= PAIR_EXACT_CELLS
+
+
 def _band(n: int, m: int) -> list[tuple[int, int]]:
     """For each row i (approved paragraphs used), the range of k (manuscript
     paragraphs used) the alignment may visit. The band always contains the
-    start (0, 0) and the end (n, m) and is connected, so a path exists."""
+    start (0, 0) and the end (n, m) and is connected, so a path exists.
+
+    Small blocks use the full table. Larger blocks use a band around the
+    diagonal offset by the size difference (half-width PAIR_WINDOW); if that
+    still exceeds PAIR_MAX_CELLS, a band along the scaled diagonal."""
+    if alignment_is_exact(n, m):
+        return [(0, m)] * (n + 1)
     d = m - n
     rows = [(max(0, i + min(0, d) - PAIR_WINDOW), min(m, i + max(0, d) + PAIR_WINDOW)) for i in range(n + 1)]
     if sum(hi - lo + 1 for lo, hi in rows) > PAIR_MAX_CELLS:
@@ -194,12 +207,24 @@ def _band(n: int, m: int) -> list[tuple[int, int]]:
 def _align_block(exp: list[Paragraph], act: list[Paragraph]):
     """Pair up the paragraphs of a replaced block for display.
 
-    Order-preserving optimal alignment (dynamic programming): choose the
-    pairs that maximise the total similarity, pairing only paragraphs at
-    least PAIR_THRESHOLD similar; the rest are shown as missing or added.
-    Unlike a greedy choice, a paragraph cannot take a near-identical
-    neighbour's counterpart when that leaves the neighbour unpaired. The
-    search is limited to a band, so the work grows linearly with length.
+    Objective: among order-preserving pairings in which every pair is at
+    least PAIR_THRESHOLD similar, choose one with the maximum total
+    similarity (ties: pair before missing before added). Every paragraph
+    appears exactly once, as "changed", "missing" or "added".
+
+    Exactness: blocks with (n+1)*(m+1) <= PAIR_EXACT_CELLS are solved over
+    the full table, so the result is an exact optimum of that objective.
+    Larger blocks are searched only inside a band (see _band): the result
+    is optimal among pairings inside the band, but pairs further from the
+    diagonal than the band allows can be missed (shown as missing + added).
+
+    Cost: one similarity per visited cell, i.e. O(n*m) for exact blocks
+    (bounded by PAIR_EXACT_CELLS) and O(sum of band widths) otherwise
+    (bounded by PAIR_MAX_CELLS, or about n*(2*PAIR_WINDOW+1) + m for the
+    narrow band); each similarity costs time proportional to paragraph length.
+
+    Pairing only affects how differences are described; it never decides
+    whether text matches.
     """
     n, m = len(exp), len(act)
     if n == m == 1:

@@ -5,14 +5,21 @@ from __future__ import annotations
 import textwrap
 
 from . import __version__
-from .check import DIFFERENCES, INCOMPLETE, PASS, CheckResult
+from .check import DIFFERENCES, INCOMPLETE, PASS, PASS_LIMITED, CheckResult
 from .findings import DIFFERENCE, ERROR, NOTE
+from .readers import NOT_CHECKED
 
 HEADLINES = {
-    PASS: "PASS - the manuscript matches the approved sources",
+    PASS: "PASS - the supported manuscript text matches the approved sources "
+          "(after the documented normalization)",
+    PASS_LIMITED: "PASS (LIMITED COVERAGE) - the supported text matches, but some content "
+                  "in these files was not checked",
     DIFFERENCES: "DIFFERENCES FOUND - the manuscript does not match the approved sources",
     INCOMPLETE: "ERROR - CHECK INCOMPLETE - this is NOT a pass",
 }
+
+NOT_CERTIFIED = ("A matching text does not certify formatting or layout, factual accuracy, that the "
+                 "manifest lists the right source versions, or readiness for publication.")
 
 SCOPE = ("Scope: main-body text only - chapter headings, chapter order and the text of every "
          "non-empty paragraph, compared exactly after normalizing only spacing/line wrapping, "
@@ -36,6 +43,8 @@ def _num(n: int) -> str:
 def _overview(result: CheckResult, errors, diffs) -> list[str]:
     """One line per chapter: OK, or what is wrong with it."""
     lines = ["", "CHAPTER OVERVIEW", "-" * WIDTH]
+    lines += _wrap("Text comparison by chapter, after the documented normalization. Content listed "
+                   "as not checked is not included.", "  ")
     rows = [(n, label, protected) for n, label, _src, protected in result.sources]
     if not any(n == 0 for n, _, _ in rows) and any(0 in f.chapter_numbers for f in diffs + errors):
         rows.insert(0, (0, "Text before the first chapter heading", False))
@@ -56,7 +65,7 @@ def _overview(result: CheckResult, errors, diffs) -> list[str]:
         if problems:
             status = "!! " + ", ".join(problems)
         else:
-            status = "no differences found (check incomplete)" if incomplete else "OK"
+            status = "no differences found (check incomplete)" if incomplete else "text matches"
         mark = " [PROTECTED]" if protected else ""
         lines += _wrap(f"{_num(n)} {label}{mark}  -  {status}", "  ")
     return lines
@@ -94,18 +103,30 @@ def render(result: CheckResult) -> str:
     if result.compared:
         out.append(f"  Paragraphs compared: {result.expected_paragraphs} approved "
                    f"(including headings), {result.manuscript_paragraphs} in manuscript")
-    if status == PASS:
-        out += _wrap("Every chapter heading, the chapter order and every non-empty paragraph matched "
-                     "the approved sources exactly.", "  ")
-        uncovered = [f for f in notes if f.kind == "Document note"]
-        if uncovered:
-            out += _wrap("Not covered by this PASS (found in the files; see NOTES):", "  ")
-            for f in uncovered:
-                out += _wrap(f.message, "    - ")[:1] + _wrap(f.message, "      ")[1:]
+    if result.passed:
+        out += _wrap("Every chapter heading, the chapter order and every non-empty paragraph of "
+                     "supported text matched the approved sources after the documented normalization "
+                     "(README section 5).", "  ")
+        uncovered = [f for f in notes if f.kind == NOT_CHECKED]
+        caveats = [f for f in notes if f.kind == "Document note"]
+        for title, group in (("Not covered by this PASS (present in the files, not checked):", uncovered),
+                             ("Compared, with caveats:", caveats)):
+            if group:
+                out += _wrap(title, "  ")
+                for f in group:
+                    out += _wrap(f.message, "    - ")[:1] + _wrap(f.message, "      ")[1:]
+        out += _wrap(NOT_CERTIFIED, "  ")
     elif status == INCOMPLETE:
         out += _wrap("Fix the errors below and run the check again. Until then, do not rely on this "
                      "manuscript being correct.", "  ")
     out += _wrap(SCOPE, "  ")
+    if result.inputs:
+        out += ["", "INPUTS CHECKED", "-" * WIDTH]
+        out += _wrap("Contents as read during this check. A file changed afterwards is not covered by "
+                     "this report, and saving a report is refused if an input changed after the check.", "  ")
+        for rec in result.inputs:
+            out += _wrap(f"{rec.role}: {rec.display} ({rec.size:,} bytes)", "  ")
+            out.append(f"    SHA-256 {rec.sha256}")
     if result.detailed:
         out += _overview(result, errors, diffs)
 

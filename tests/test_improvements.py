@@ -98,7 +98,7 @@ class ContentsPage(BookTestCase):
     def test_exact_contents_page_passes(self):
         result = self.check_txt(self.front + book_lines(), self.manifest)
         self.assertPass(result)
-        self.assertIn(" FM. Front matter  -  OK", render(result))
+        self.assertIn(" FM. Front matter  -  text matches", render(result))
 
     def test_chapter_problems_still_found_after_contents_page(self):
         lines = self.front + book_lines()
@@ -139,7 +139,7 @@ class Overview(BookTestCase):
         ov = self.overview(self.check_txt(lines))
         self.assertIn("FM. Text before the first chapter heading  -  !! 1 difference", ov)
         self.assertIn("3. Chapter 3: Evening  -  !! MISSING", ov)
-        self.assertIn("1. Chapter 1: Morning  -  OK", ov)
+        self.assertIn("1. Chapter 1: Morning  -  text matches", ov)
 
     def test_incomplete_check_never_says_ok(self):
         manifest = self.make_book()
@@ -152,7 +152,7 @@ class Overview(BookTestCase):
         result = run_check(manifest, path)
         self.assertEqual(result.status, "ERROR")
         ov = self.overview(result)
-        self.assertNotIn("  -  OK", ov)
+        self.assertNotIn("  -  text matches", ov)
         self.assertIn("no differences found (check incomplete)", ov)
 
     def test_no_overview_without_chapter_analysis(self):
