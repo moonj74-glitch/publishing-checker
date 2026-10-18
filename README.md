@@ -1,7 +1,9 @@
 # publishing-checker
 
 An **offline** checker that compares the chapter files you have **approved** with an **assembled
-manuscript** and tells you whether the manuscript's text matches them exactly. It reports:
+manuscript** and tells you whether the manuscript's text matches them, exactly except for the few
+documented normalizations (spacing, invisible characters, Unicode composition; see section 5). It
+reports:
 
 - missing chapters, chapters in the wrong order, and chapters that appear twice;
 - missing, added, changed, moved and duplicated paragraphs (with "expected" and "actual" excerpts);
@@ -11,8 +13,10 @@ manuscript** and tells you whether the manuscript's text matches them exactly. I
 It never edits, renames or moves your files. It runs entirely on your computer: no internet, no AI
 service, no cost per check. It needs only Python (standard library, nothing extra to install).
 
-> The checker compares **text only**. A PASS does not mean the book is ready to publish: formatting,
-> layout, images, footnotes, headers/footers and citations are not checked. See [Limitations](#10-limitations).
+> The checker compares **main-body text only**. A PASS does not certify formatting, factual
+> accuracy, that you listed the right source versions, or that the book is ready to publish.
+> Content it does not read (headers/footers, comments, pictures and text inside them) is named in
+> the report but not verified. See [What a PASS proves](#what-a-pass-proves-and-what-it-does-not).
 
 ---
 
@@ -21,8 +25,11 @@ service, no cost per check. It needs only Python (standard library, nothing extr
 1. If Python 3.10 or newer is already installed, skip this step. Otherwise install it from
    <https://www.python.org/downloads/windows/>. Use the normal installer and keep the default options (they include the "py" launcher and the
    Tkinter window library). You do not need administrator rights if you choose "Install for me only".
-2. Download this project (on GitHub: **Code > Download ZIP**) and unzip it into a folder, e.g.
-   `Documents\publishing-checker`.
+2. Download this project (on GitHub: **Code > Download ZIP**). Right-click the ZIP file, choose
+   **Extract All...**, and extract it to a folder, e.g. `Documents\publishing-checker`. Run the
+   launchers from the extracted folder, not from inside the ZIP (they will tell you if you do).
+3. The first time you double-click a launcher, Windows may show "Windows protected your PC",
+   because the file came from the internet. Click **More info**, then **Run anyway**.
 
 That's all. Nothing else is installed and no system settings are changed. The launchers use the
 `py` launcher if it is present and otherwise fall back to `python`, so either kind of Python
@@ -50,11 +57,24 @@ RESULT: DIFFERENCES FOUND - the manuscript does not match the approved sources
     Manuscript: assembled_with_problems.txt, paragraph 13 (line 25)
     Expected: "…the lighthouse is yours. Do not sell it [[—]] not for any price.""
     Actual:   "…the lighthouse is yours. Do not sell it [[-]] not for any price.""
-    Changed "—" [U+2014] to "-" [U+002D]
+    Changed "—" [U+2014] to "-" [U+002D] after "it"
 ```
 
-`[[ ]]` marks exactly what differs; for short changes the Unicode code points are shown so that
-look-alike characters (curly vs straight quotes, dash vs hyphen) are easy to tell apart.
+`[[ ]]` marks exactly what differs, and each change is listed in words underneath. For
+punctuation, spaces and other easily confused characters the Unicode code points are shown, so
+look-alikes (curly vs straight quotes, dash vs hyphen) are easy to tell apart.
+
+Near the top of every report, a **chapter overview** gives one line per chapter, for example:
+
+```
+CHAPTER OVERVIEW
+    1. Chapter 1: The Harbor  -  !! 1 difference
+    2. Chapter 2: The Letter [PROTECTED]  -  !! 1 difference
+    3. Chapter 3: The Return  -  !! 1 difference, out of order
+```
+
+To find a reported paragraph in Word, press **Ctrl+F** and search for a few words from the excerpt.
+In the window you can select report text and copy it with **Ctrl+C**.
 
 ## 3. Check your own book
 
@@ -62,8 +82,11 @@ look-alike characters (curly vs straight quotes, dash vs hyphen) are easy to tel
 2. Write a **manifest** (next section) that lists them in order. Only files listed in the manifest
    count as approved: the checker never guesses from file names, dates or words like "FINAL".
 3. Double-click **`Start Publishing Checker.bat`**, choose the manifest and the assembled
-   manuscript with the **Browse...** buttons, click **Run check** and read the report.
-4. To keep the report, click **Save report...** and choose a new `.txt` file name.
+   manuscript with the **Browse...** buttons, click **Run check** and read the report. The window
+   stays usable while it checks (a very long, heavily changed book can take a minute); if you
+   change a file choice during a check, run it again before saving.
+4. To keep the report, click **Save report...**. It suggests a name next to the manuscript
+   (e.g. `My Book - check report.txt`); you can change it.
 
 **Command line** (works without a window, e.g. in PowerShell from the project folder):
 
@@ -77,7 +100,10 @@ py -3 -m publishing_checker path\to\manifest.json path\to\manuscript.docx --save
 ## 4. Manifest format
 
 A manifest is a small UTF-8 JSON text file (edit it with Notepad). Source paths are **relative to the
-folder containing the manifest**; forward slashes `/` or backslashes `\` both work.
+folder containing the manifest**. Write them with **forward slashes**, e.g. `"sources/chapter01.txt"`:
+in a JSON file a single backslash `\` starts a special code, so `"sources\chapter01.txt"` is an error
+(the checker explains this if it happens; doubled backslashes `\\` also work). Copy
+`example\manifest.json` as a starting point.
 
 ```json
 {
@@ -98,27 +124,60 @@ folder containing the manifest**; forward slashes `/` or backslashes `\` both wo
 | `sources_include_heading` | yes | `false`: each source file contains only the chapter text, **without** its heading. `true`: each source file **starts with** its exact heading as the first paragraph. The checker verifies this and reports an ERROR if a file does not follow the setting. |
 | `chapters` | yes | The chapters **in the expected order**. Each has `heading` (the exact heading paragraph as it appears in the manuscript), `source` (the approved file) and optional `protected` (`true`/`false`, default `false`). |
 | `title` | no | Shown in the report. |
-| `front_matter_source` | no | An approved file with the text that comes **before the first chapter heading** (title page, dedication…). Without it, any text before the first heading is reported as added text. |
+| `front_matter_source` | no | An approved file with the text that comes **before the first chapter heading** (title page, dedication, contents page…). Without it, any text before the first heading is reported as added text. A contents page may list the exact chapter headings; this works when the manuscript begins with exactly the approved front matter (otherwise the check stops with an ERROR, because chapter starts would be ambiguous). |
 | `txt_paragraph_breaks` | no | How `.txt` files mark paragraphs: `"blank_line"` (default; a blank line separates paragraphs, and single line breaks inside a paragraph are just wrapping) or `"each_line"` (every non-blank line is a paragraph). Applies to all `.txt` inputs. |
 
 Rules: every heading must be different; each chapter needs its own file; unknown or misspelled
 settings (e.g. `"protect"`) and repeated settings are errors, so a typo can never silently switch a
-check off. Each heading must also not appear as an ordinary paragraph anywhere in the approved text
-(otherwise chapter boundaries are ambiguous and the check stops with an ERROR).
+check off. Each heading must also not appear as an ordinary paragraph anywhere in the approved
+chapter text (otherwise chapter boundaries are ambiguous and the check stops with an ERROR).
+
+**Headings must match exactly**, including quotes and dashes. Word often turns `'` into a curly `’`
+while Notepad keeps it straight; if a heading differs only like that, the report says which
+character differs. If a chapter heading is two paragraphs (for example `Chapter One` and then the
+title `The Harbor`), use the first line as the `heading`; the title line then counts as the first
+paragraph of the chapter text, so it must be in the source file (or the source file must start with
+both lines when `"sources_include_heading": true`).
 
 ## 5. How text is compared
 
-The manuscript must equal: front matter (if any), then for each chapter its heading paragraph followed
-by its approved paragraphs. Comparison is **exact, paragraph by paragraph**, after only this
-normalization:
+The manuscript must equal, paragraph by paragraph: the approved front matter (if listed), then for
+each chapter, in manifest order, its exact heading followed by its approved paragraphs. PASS or FAIL
+is decided only by exact equality of the normalized paragraphs. Similarity scores are used only to
+choose which paragraphs to show side by side in the report, never to accept a difference.
 
-1. spaces, tabs, non-breaking and other Unicode spaces, and line breaks inside a paragraph count as a
-   single space; spaces at the start/end of a paragraph and blank lines/empty paragraphs are ignored;
-2. invisible soft hyphens, zero-width spaces and byte-order marks are ignored;
-3. Unicode NFC normalization (an accented letter typed two different ways compares equal).
+**Intentional equivalences.** These are the only ways two different inputs can compare equal:
 
-Everything else counts: wording, spelling, capital letters, punctuation, quote styles, dashes,
-hyphens and paragraph breaks (joining or splitting paragraphs is reported). A paragraph that the
+1. **Whitespace.** Every run of Unicode whitespace counts as one space, and whitespace at the start
+   and end of a paragraph is ignored. This covers spaces, tabs, line breaks inside a paragraph,
+   non-breaking spaces (U+00A0, U+202F), other Unicode spaces (e.g. ideographic space U+3000),
+   line/paragraph separators (U+2028/U+2029), NEL (U+0085), vertical tab, form feed and the
+   control separators U+001C-U+001F.
+2. **Removed invisible characters:** soft hyphen (U+00AD), zero-width space (U+200B) and byte-order
+   mark (U+FEFF). Other invisible characters (zero-width joiner U+200D, word joiner U+2060,
+   direction marks) are *not* removed and count as differences.
+3. **Unicode NFC.** Canonically equivalent text compares equal, e.g. an accented letter stored as one
+   character or as a letter plus a combining accent. NFC also equates a few distinct code points
+   with the character they are defined as: Kelvin sign U+212A = `K`, Ohm sign U+2126 = `Ω`,
+   Ångström sign U+212B = `Å`, and CJK compatibility ideographs = their unified ideographs.
+   Compatibility forms (ligatures such as `ﬁ`, full-width letters) are *not* merged.
+4. **Empty paragraphs.** Blank lines and empty paragraphs (including ones containing only
+   whitespace or the removed invisible characters) are ignored. So the number of blank lines,
+   empty paragraphs, page breaks and section breaks between paragraphs is not compared, and a
+   scene break made only of blank lines is not checked. Use a visible marker such as `* * *` if
+   it matters.
+5. **Plain-text wrapping.** In `"blank_line"` mode, a single line break inside a paragraph is
+   wrapping and counts as a space.
+6. **Word files.** Tabs, line breaks, page and column breaks inside a paragraph count as spaces. A
+   non-breaking hyphen counts as an ordinary hyphen-minus `-` (U+002D), and an optional hyphen is
+   ignored. Formatting (bold, italics, font, size, colour, highlight, all-caps display) is
+   ignored. Hyperlinks are compared by their displayed text, and field results as last saved by
+   Word. Content-control text is read as normal text. Table cells are read row by row, left to
+   right, each cell paragraph as one paragraph; the table layout itself is not compared.
+
+Everything else counts: wording, spelling, capital letters, punctuation, quote styles (curly or
+straight), dashes and hyphens (apart from the Word non-breaking hyphen above), and paragraph breaks
+between non-empty paragraphs (joining or splitting paragraphs is reported). A paragraph that the
 approved text legitimately repeats (a refrain, a repeated line) is fine as long as the manuscript
 has it the same number of times in the same places; an extra copy is reported as a duplicate.
 
@@ -126,12 +185,61 @@ has it the same number of times in the same places; an extra copy is reported as
 
 | Result | Meaning | Exit code |
 |---|---|---|
-| **PASS** | All headings, order and paragraphs match exactly. | 0 |
+| **PASS** | The supported text matches: all headings, the chapter order and every non-empty paragraph, after the documented normalization. No content outside the checked text was detected in the files. | 0 |
+| **PASS (LIMITED COVERAGE)** | The supported text matches, **but** the files also contain content that was not checked (pictures/drawings/objects, headers or footers with text, comments, symbol fonts). The report lists it under "Not covered by this PASS". | 0 |
 | **DIFFERENCES** | The check ran completely and found differences (listed with locations). | 1 |
-| **ERROR - CHECK INCOMPLETE** | Something could not be read or checked reliably (missing/unreadable file, bad manifest, unsupported Word feature, ambiguous headings, report not saved…). Never a pass. Any differences found are still listed. | 2 |
+| **ERROR - CHECK INCOMPLETE** | Something could not be read or checked reliably (missing/unreadable file, bad manifest, unsupported Word feature such as native footnotes, ambiguous headings, an input that changed during the check, a report that could not be saved…). Never a pass. Any differences found are still listed. | 2 |
 
 Locations: "paragraph N" counts non-blank paragraphs from the start of the file; `.txt` locations
 also give line numbers, and table text gives table/row/cell.
+
+**For scripts (machine-readable behaviour).** Use the exit status: 0 = a PASS of either kind,
+1 = differences, 2 = error. The report's last line is exactly one of `RESULT: PASS`,
+`RESULT: PASS (LIMITED COVERAGE)`, `RESULT: DIFFERENCES` or `RESULT: ERROR`.
+*Compatibility with 1.2.0:* exit statuses are unchanged. A file that 1.2.0 reported as
+`RESULT: PASS` while listing content it had not checked now ends with
+`RESULT: PASS (LIMITED COVERAGE)`, so a script that compares the last line with `RESULT: PASS`
+exactly must also accept the new form (or simply use the exit status). The report also has a new
+INPUTS CHECKED section, and the per-chapter overview says "text matches" instead of "OK".
+
+### What a PASS proves, and what it does not
+
+A PASS (of either kind) means all of the following were true **for the file contents read during
+the check** (their SHA-256 fingerprints are listed in the report's INPUTS CHECKED section):
+
+1. The manifest was valid (version, settings, unique headings, one file per chapter).
+2. The **supported text** of every listed source file, the front matter file (if any) and the
+   manuscript was extracted without any detected loss. That means correct encoding and none of:
+   tracked changes, hidden text, text boxes, native footnotes/endnotes, equations, inserted
+   symbols, automatic numbering, generated page/date text, unreadable styles, or text stored
+   where the reader does not look. Content outside the supported coverage (below) is **not read**.
+   When it is detected, the result is PASS (LIMITED COVERAGE) and the content is listed.
+3. After the normalization in section 5 (so not necessarily byte-for-byte), the manuscript's
+   sequence of non-empty paragraphs is exactly the approved front matter, then each chapter's
+   exact heading followed by its approved paragraphs, in manifest order. Nothing is missing,
+   added, duplicated, moved or changed, so protected chapters are unchanged too.
+4. An independent final comparison confirmed the whole manuscript text equals the whole approved
+   text. The detailed chapter analysis cannot produce a PASS on its own.
+5. No input file changed while it was being checked (each is fingerprinted again at the end).
+
+A PASS does **not** establish:
+
+- that the manifest lists the right, approved versions of the chapters (the manifest is trusted);
+- that the files are still the same now: a file edited after the check is not covered, and saving
+  that report is refused;
+- anything about content that is not read: headers and footers, comments, pictures, drawings,
+  charts, SmartArt and embedded objects, including text inside them;
+- formatting or layout: bold/italics, fonts (text in a symbol font such as Wingdings is compared
+  as letters, and the result is limited coverage), all-caps display, white or tiny text, paragraph
+  marks hidden by formatting, table layout, page/section breaks and empty paragraphs;
+- factual accuracy, that field results are up to date (they are compared as last saved),
+  spelling, grammar, citations, EPUB or print validity, or readiness for publication.
+
+**Notes and footnotes.** Native Word footnotes and endnotes (References > Insert Footnote/Endnote)
+store their text outside the main text; this version does not compare them, so a file that has
+any stops the check with an ERROR. Notes typed as **ordinary paragraphs** (for example a "Notes"
+section at the end of a chapter, or numbered note lines) are normal text and are compared like
+any other paragraph.
 
 ## 7. Supported formats
 
@@ -141,14 +249,17 @@ also give line numbers, and table text gives table/row/cell.
   hyperlinks, content controls, field results, tabs/line breaks (as spaces), non-breaking hyphens
   (as `-`). **Tables** are included in reading order, row by row and cell by cell, and a NOTE says so.
 - **ERROR (cannot pass)** in a `.docx`: tracked changes (accept or reject them first), hidden text,
-  text boxes/shapes with text, footnotes/endnotes, equations, Insert-Symbol characters, automatic
+  text boxes/shapes with text, native footnotes/endnotes, equations, Insert-Symbol characters, automatic
   list/heading numbering, embedded documents, automatic page/date text, and any other text stored
   where the reader does not look. Hidden text and numbering are detected whether they are applied
   directly or come from styles: document defaults, the default paragraph/character style, inherited
   (`basedOn`) styles and table styles. The styles are found through the document's own
   relationships; a styles part that is missing or unreadable is an ERROR. This check is deliberately
   cautious, so a style that switches hidden text on and then off again is still reported.
-- **NOTE only** (not text, not checked): pictures, comments, and the presence of fields.
+- **Not checked** (the result becomes PASS (LIMITED COVERAGE) and lists it under "Not covered by this PASS"):
+  pictures, drawings, charts and embedded objects (including any text in them), headers and footers
+  that contain text, comments, and symbol fonts. Informational notes also mark tables (text
+  compared, layout not) and fields (compared as last saved).
 - Not supported: `.doc`, `.rtf`, `.odt`, `.pdf`, `.epub`, "Strict Open XML" `.docx`.
 
 ## 8. Saving reports safely
@@ -160,7 +271,10 @@ By default nothing is written: the report is only shown. A report is saved only 
 - an existing file is never replaced unless you explicitly allow it (`--overwrite-report`, or
   confirming the replace question in the save dialog);
 - the manifest, the approved sources and the manuscript can **never** be replaced, even with
-  permission (also checked through links and alternative spellings of the same path).
+  permission (also checked through links and alternative spellings of the same path);
+- if any input file changed after it was checked (its SHA-256 fingerprint differs), the report is
+  **not saved**: run the check again. The window also notices edited inputs within a few seconds
+  (by size and modification time) and disables **Save report...**.
 
 ## 9. Running the tests
 
@@ -174,8 +288,27 @@ The tests build small artificial books in temporary folders (nothing real is use
 clean pass, missing/duplicated/misordered chapters, duplicated and legitimately repeated paragraphs,
 protected changes, whitespace-only variation, wording/punctuation/case changes, paragraph breaks,
 front matter, TXT vs DOCX and DOCX vs DOCX, each unsupported DOCX feature, invalid manifests and
-files, report-saving safety, exit codes, the example folder, and the window's button logic (with a
-stand-in for Tkinter). `python tools/make_example.py` regenerates the example `.docx` files.
+files, report-saving safety, exit codes, the example folder, the chapter overview, contents pages,
+speed on fully edited chapters, manifest path hints, the window's logic (with a stand-in for
+Tkinter), paragraph pairing against exhaustive and unbanded reference solutions, input files
+changed during or after a check, the qualified PASS wording, and an audit of every route to PASS.
+`python tools/make_example.py` regenerates the example `.docx` files.
+
+**Real-window test.** `py -3 -B tools\gui_selftest.py` (Windows) or `python3 -B tools/gui_selftest.py`
+opens the actual window and drives it automatically. It covers invalid then valid input,
+responsiveness during a 3-second check, Ctrl+C copying, saving, cancelling, overwriting and refusing
+to overwrite an input, input files edited after and during a check, changing the selected file
+mid-check, and closing the window mid-check. It uses artificial files in a temporary folder whose
+path has spaces and non-ASCII characters. It prints PASS/FAIL per item and exits 0 only if all
+pass. It cannot judge how the window looks or click the native file dialogs (it supplies their
+answers itself).
+
+`python -B tools/benchmark.py` times the check on artificial books in a temporary folder and verifies
+each result. Measured for version 1.3.0 on Linux (cloud machine, 4 CPUs, Python 3.11): a clean
+120,000-word book (40 chapters, `.docx` sources and manuscript) checked in about 0.1 s; with every
+paragraph edited, about 0.6 s, with all 1,200 changes correctly identified. A 300,000-word book with
+about ten edits in every paragraph took about 12 s (the window stays responsive meanwhile). Times on
+other computers will differ.
 
 ### Verified on Windows
 
@@ -192,6 +325,25 @@ September 27, 2026, on Windows with Python 3.14.7 / Tk 9.0:
 The expanded 110-test suite was also verified on Windows: 108 passed and the same 2 expected tests
 were skipped.
 
+These Windows results are for version 1.0.0. Versions 1.1.0 to 1.3.0 have **not yet been verified
+on Windows**. That covers the launchers, the real window with its background check, the native file
+dialogs, and Windows paths.
+
+For version 1.3.0 the real window was tested on **Linux** (Python 3.12.3, Tk 8.6.14, virtual
+display) with `tools/gui_selftest.py`: all 9 items passed, and the longest pause of the window
+during a 3-second check was about 25 ms. This is evidence for the window logic, not for Windows.
+
+**To verify on Windows** (about five minutes), in the extracted folder:
+
+1. Double-click `Run Example Check.bat`: expect PASS (exit 0), then DIFFERENCES with 4 findings.
+2. In Command Prompt: `py -3 -B -m unittest discover -s tests -t .` (or `python` instead of
+   `py -3`): expect OK, with skips only for symbolic links and the missing-Tkinter test.
+3. `py -3 -B tools\gui_selftest.py`: expect "9 passed, 0 failed".
+4. Double-click `Start Publishing Checker.bat`. Check the example: Browse to `example\manifest.json`
+   and `example\assembled_clean.docx`, click Run check, select some report text and press Ctrl+C
+   (paste it into Notepad), click Save report..., Cancel, Save again, confirm that the native
+   dialog works and the file is written. Close the window while a check is running.
+
 ## 10. Limitations
 
 - Main-body **text integrity only**: not formatting (bold, italics, styles, fonts, all-caps display),
@@ -201,8 +353,21 @@ were skipped.
 - Paragraph structure matters: a heading must be its own paragraph, and in `.txt` files the heading
   must be separated from the text by a blank line (in `"blank_line"` mode).
 - A table of contents or back matter in the manuscript is reported as added text unless it is
-  included in the approved text (front matter file, or a chapter with its own heading).
+  included in the approved text (front matter file, or a chapter with its own heading). A Word
+  table of contents with page numbers must match the approved front matter exactly, page numbers
+  included.
 - Field results (cross-references, tables of contents) are compared as last saved by Word.
+- The check trusts the manifest: it cannot tell whether the listed files are the right versions.
+- Content that is not read (headers/footers, comments, pictures and text inside them) is named in
+  the report but not compared; footnotes/endnotes stop the check with an ERROR.
+- Very short paragraphs that were heavily rewritten may be shown as one missing and one added
+  paragraph instead of as a change. They are still reported as differences.
+- Which approved paragraph is shown next to which manuscript paragraph is chosen by an alignment
+  that is exact (maximum total similarity of order-preserving pairs) for blocks of up to about
+  500 x 500 paragraphs. Larger blocks are searched only near the diagonal, so far-shifted pairs may be
+  shown as missing + added. This affects only how differences are described, never PASS or FAIL.
+- The window notices edited input files by size and modification time every 2 seconds; saving
+  always re-checks the exact SHA-256 fingerprints.
 - The window's visual appearance and the native file dialogs have not been visually verified.
   See "Verified on Windows" above for what has been checked.
 
@@ -214,4 +379,6 @@ were skipped.
 | `example/` | Artificial example: manifest, approved sources, a clean and a problem manuscript. |
 | `tests/` | Automated tests and a tiny `.docx` builder for artificial test files. |
 | `tools/make_example.py` | Regenerates the example `.docx` files. |
+| `tools/benchmark.py` | Times the check on artificial books (temporary folder only) and verifies the results. |
+| `tools/gui_selftest.py` | Drives the real window automatically (temporary folder only) and prints PASS/FAIL per item. |
 | `Start Publishing Checker.bat`, `Run Example Check.bat` | Double-click launchers for Windows. |

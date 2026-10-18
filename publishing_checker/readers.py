@@ -8,6 +8,8 @@ overall check can never PASS.
 from __future__ import annotations
 
 import codecs
+import hashlib
+import io
 import os
 import posixpath
 import zipfile
@@ -18,6 +20,10 @@ from .findings import ERROR, NOTE, Finding, Paragraph
 from .normalize import normalize
 
 SUPPORTED_EXTENSIONS = (".txt", ".docx")
+# Finding kind for content that is present in a file but outside what the
+# check compares (pictures, headers/footers, comments, symbol fonts). Any such
+# finding turns a PASS into "PASS (LIMITED COVERAGE)".
+NOT_CHECKED = "Not checked"
 TXT_BREAK_MODES = ("blank_line", "each_line")
 
 # Refuse to unpack suspiciously large XML parts (protects against zip bombs).
@@ -39,6 +45,20 @@ class ReadResult:
     display_name: str
     paragraphs: list[Paragraph] | None  # None when the file could not be read
     findings: list[Finding] = field(default_factory=list)
+    sha256: str = ""   # fingerprint of exactly the bytes that were parsed ("" if not read)
+    size: int = -1
+
+
+def fingerprint(path: str) -> str:
+    """SHA-256 of a file's current contents, or "" if it cannot be read."""
+    digest = hashlib.sha256()
+    try:
+        with open(path, "rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                digest.update(block)
+    except OSError:
+        return ""
+    return digest.hexdigest()
 
 
 def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") -> ReadResult:
@@ -61,10 +81,14 @@ def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") 
     if not os.path.isfile(path):
         return fail(f"{display_name}: this is not a file ({path}).")
     try:
+        # Read once: the fingerprint describes exactly the bytes that are parsed.
+        with open(path, "rb") as fh:
+            data = fh.read()
+        result.sha256, result.size = hashlib.sha256(data).hexdigest(), len(data)
         if ext == ".txt":
-            _read_txt(path, display_name, txt_breaks, result)
+            _read_txt(data, display_name, txt_breaks, result)
         else:
-            _read_docx(path, display_name, result)
+            _read_docx(data, display_name, result)
     except OSError as exc:
         return fail(f"{display_name}: could not be opened ({exc.strerror or exc}).")
     except Exception as exc:  # e.g. corrupt compressed data: report, never crash or pass
@@ -78,9 +102,7 @@ def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") 
 
 # --------------------------------------------------------------------- TXT --
 
-def _read_txt(path: str, name: str, breaks: str, result: ReadResult) -> None:
-    with open(path, "rb") as fh:
-        data = fh.read()
+def _read_txt(data: bytes, name: str, breaks: str, result: ReadResult) -> None:
     if data.startswith(codecs.BOM_UTF16_LE) or data.startswith(codecs.BOM_UTF16_BE):
         result.findings.append(Finding(ERROR, "Unreadable input",
             f"{name}: is saved as UTF-16 text. Save it again as UTF-8 text.", source=name))
@@ -180,6 +202,19 @@ def _on(value: str | None) -> bool:
     return value is not None and value.lower() in ("1", "true", "on")
 
 
+def _relationships(zf: zipfile.ZipFile, part: str) -> list[ET.Element]:
+    """The relationships of a package part ([] if it has none)."""
+    folder = posixpath.dirname(part)
+    rels = _read_zip_xml(zf, posixpath.join(folder, "_rels", posixpath.basename(part) + ".rels"))
+    return [] if rels is None else list(rels.iter("{%s}Relationship" % REL_NS))
+
+
+def _target(part: str, rel: ET.Element) -> str:
+    target = rel.get("Target", "")
+    folder = posixpath.dirname(part)
+    return posixpath.normpath(target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target))
+
+
 def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str | None]:
     """Find the styles part through the document's relationships.
 
@@ -190,11 +225,10 @@ def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str
     folder = posixpath.dirname(part)
     rels_name = posixpath.join(folder, "_rels", posixpath.basename(part) + ".rels")
     try:
-        rels = _read_zip_xml(zf, rels_name)
+        rels = _relationships(zf, part)
     except Exception as exc:
         return None, f"its relationship list {rels_name} cannot be read ({exc})"
-    targets = [] if rels is None else [rel for rel in rels.iter("{%s}Relationship" % REL_NS)
-                                       if rel.get("Type", "").endswith("/relationships/styles")]
+    targets = [rel for rel in rels if rel.get("Type", "").endswith("/relationships/styles")]
     if not targets:
         stray = posixpath.join(folder, "styles.xml")
         if stray in zf.namelist():
@@ -204,10 +238,9 @@ def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str
     if len(targets) > 1:
         return None, "it references more than one styles part"
     rel = targets[0]
-    target = rel.get("Target", "")
     if rel.get("TargetMode") == "External":
-        return None, f"its styles are stored outside the file ({target})"
-    name = posixpath.normpath(target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target))
+        return None, f"its styles are stored outside the file ({rel.get('Target', '')})"
+    name = _target(part, rel)
     try:
         styles = _read_zip_xml(zf, name)
     except Exception as exc:
@@ -215,6 +248,55 @@ def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str
     if styles is None:
         return None, f"its styles part {name} is referenced but missing"
     return styles, None
+
+
+def _header_footer_text(zf: zipfile.ZipFile, part: str) -> tuple[int, str, bool]:
+    """(header/footer parts containing text, first such text, any part unreadable).
+
+    Headers and footers are not checked; this only lets the report say so
+    when they contain text."""
+    count, first, unreadable = 0, "", False
+    try:
+        rels = _relationships(zf, part)
+    except Exception:
+        return 0, "", True
+    for rel in rels:
+        kind = rel.get("Type", "")
+        if not kind.endswith(("/relationships/header", "/relationships/footer")):
+            continue
+        if rel.get("TargetMode") == "External":
+            unreadable = True
+            continue
+        try:
+            root = _read_zip_xml(zf, _target(part, rel))
+        except Exception:
+            root = None
+        if root is None:
+            unreadable = True
+            continue
+        text = normalize(" ".join(t.text or "" for t in root.iter(_w("t"))))
+        if text:
+            count += 1
+            first = first or text
+    return count, first, unreadable
+
+
+SYMBOL_FONTS = {"symbol", "wingdings", "wingdings 2", "wingdings 3", "webdings", "zapf dingbats",
+                "marlett", "mt extra"}
+
+
+def _symbol_fonts(*roots: ET.Element | None) -> list[str]:
+    """Symbol fonts set anywhere in the given XML (direct formatting or styles)."""
+    found = set()
+    for root in roots:
+        if root is None:
+            continue
+        for el in root.iter(_w("rFonts")):
+            for attr in ("ascii", "hAnsi", "cs", "eastAsia"):
+                name = el.get(_w(attr))
+                if name and name.strip().lower() in SYMBOL_FONTS:
+                    found.add(name.strip())
+    return sorted(found)
 
 
 class _StyleInfo:
@@ -424,7 +506,7 @@ def _excerpt(text: str, limit: int = 80) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _read_docx(path: str, name: str, result: ReadResult) -> None:
+def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
     def error(kind: str, message: str, excerpt: str = "") -> None:
         result.findings.append(Finding(ERROR, kind, f"{name}: {message}", source=name,
                                        actual=_excerpt(excerpt) if excerpt else ""))
@@ -432,11 +514,15 @@ def _read_docx(path: str, name: str, result: ReadResult) -> None:
     def note(message: str) -> None:
         result.findings.append(Finding(NOTE, "Document note", f"{name}: {message}", source=name))
 
+    def uncovered(message: str) -> None:
+        result.findings.append(Finding(NOTE, NOT_CHECKED, f"{name}: {message}", source=name))
+
     try:
-        with zipfile.ZipFile(path) as zf:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
             part = _main_part_name(zf)
             root = _read_zip_xml(zf, part)
             styles, styles_problem = _load_styles(zf, part)
+            hf_count, hf_text, hf_unreadable = _header_footer_text(zf, part)
     except zipfile.BadZipFile:
         error("Unreadable input", "is not a valid .docx file. It may be damaged, password-protected, "
               "or an older .doc file renamed to .docx.")
@@ -495,8 +581,11 @@ def _read_docx(path: str, name: str, result: ReadResult) -> None:
         error("Unsupported content", f"contains {counts['textbox']} text box(es) or shape(s) with text; "
               "their text is not part of the checked reading order.")
     if counts.get("notes"):
-        error("Unsupported content", f"contains {counts['notes']} footnote/endnote reference(s); "
-              "footnote and endnote text is not checked in version 1.")
+        error("Native footnotes/endnotes", f"contains {counts['notes']} native Word footnote/endnote "
+              "reference(s) (inserted with References > Insert Footnote/Endnote). Their note text is "
+              "stored outside the main text and is not compared in this version, so the check stops. "
+              "Notes typed as ordinary paragraphs (for example a \"Notes\" section at the end of a "
+              "chapter) are compared normally.")
     if counts.get("sym"):
         error("Unsupported content", f"contains {counts['sym']} inserted symbol character(s) "
               "(Insert > Symbol) whose text cannot be extracted reliably.")
@@ -507,9 +596,19 @@ def _read_docx(path: str, name: str, result: ReadResult) -> None:
     if counts.get("generated"):
         error("Unsupported content", "contains automatic page-number or date text that is not extracted.")
     if counts.get("image"):
-        note(f"contains {counts['image']} picture/drawing/object(s); images are not checked.")
+        uncovered(f"contains {counts['image']} picture(s), drawing(s), chart(s) or embedded object(s); "
+             "they are not checked, including any text inside them (e.g. SmartArt or chart labels).")
+    if hf_count:
+        uncovered(f"has {hf_count} header/footer part(s) containing text (e.g. \"{_excerpt(hf_text, 50)}\"); "
+             "headers and footers are not checked.")
+    elif hf_unreadable:
+        uncovered("has header/footer parts that could not be inspected; headers and footers are not checked.")
+    fonts = _symbol_fonts(body, styles)
+    if fonts:
+        uncovered(f"uses symbol font(s) ({', '.join(fonts)}). Text in a symbol font is compared as the "
+             "letters stored in the file, not as the symbols a reader sees.")
     if counts.get("comment"):
-        note(f"contains {counts['comment']} comment(s); comments are not part of the checked text.")
+        uncovered(f"contains {counts['comment']} comment(s); comments are not part of the checked text.")
     if counts.get("field"):
         note(f"contains {counts['field']} field(s) (e.g. cross-references, table of contents). "
              "The field result text last saved by Word is what gets compared.")

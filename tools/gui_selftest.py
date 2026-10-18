@@ -1,0 +1,400 @@
+"""Automated test of the REAL Publishing Checker window (Tkinter), for Windows or Linux.
+
+    py -3 -B tools\\gui_selftest.py        (Windows, from the project folder)
+    python3 -B tools/gui_selftest.py      (Linux/macOS with a display)
+
+It opens the actual window, drives it like a user would, and prints PASS/FAIL
+for each item. All files are artificial and live in a temporary folder whose
+path contains spaces and non-ASCII characters; the folder is deleted at the
+end. Nothing in the project folder is written.
+
+Not covered (needs a person): how the window looks, and the native Windows
+file dialogs themselves. Their answers ("this file name", "Cancel") are
+supplied by the script instead of clicking the dialogs.
+"""
+
+import os
+import platform
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import traceback
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import tkinter as tk  # noqa: E402
+from tkinter import filedialog, messagebox  # noqa: E402
+from tkinter.scrolledtext import ScrolledText  # noqa: E402
+
+from publishing_checker import __version__, check, gui  # noqa: E402
+
+CHAPTERS = [("Chapter 1: Morning", ["Anna opened the shutters.", "The ferry was late again."]),
+            ("Chapter 2: Été", ["« Bonjour », dit-il — à midi.", "She did not answer."])]
+RESULTS = []
+
+
+def write(path, text):
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+
+
+def build(folder):
+    os.makedirs(os.path.join(folder, "sources"))
+    entries = []
+    for n, (heading, body) in enumerate(CHAPTERS, start=1):
+        write(os.path.join(folder, "sources", f"chapitre {n}.txt"), "\n\n".join(body) + "\n")
+        entries.append(f'{{"heading": "{heading}", "source": "sources/chapitre {n}.txt"}}')
+    write(os.path.join(folder, "manifest – livre.json"),
+          '{"manifest_version": 1, "sources_include_heading": false, "chapters": [%s]}' % ", ".join(entries))
+    lines = [x for h, b in CHAPTERS for x in [h] + b]
+    write(os.path.join(folder, "Le manuscrit – été.txt"), "\n\n".join(lines) + "\n")
+    return os.path.join(folder, "manifest – livre.json"), os.path.join(folder, "Le manuscrit – été.txt")
+
+
+class Dialogs:
+    """Stand-ins for the native dialogs: record calls, return chosen answers."""
+
+    def __init__(self):
+        self.save_answer = ""
+        self.errors, self.infos, self.warnings = [], [], []
+
+    def install(self):
+        self._saved = (filedialog.asksaveasfilename, messagebox.showerror,
+                       messagebox.showinfo, messagebox.showwarning)
+        filedialog.asksaveasfilename = lambda **kw: self.save_answer
+        messagebox.showerror = lambda title, msg, **kw: self.errors.append(msg)
+        messagebox.showinfo = lambda title, msg, **kw: self.infos.append(msg)
+        messagebox.showwarning = lambda title, msg, **kw: self.warnings.append(msg)
+
+    def restore(self):
+        (filedialog.asksaveasfilename, messagebox.showerror,
+         messagebox.showinfo, messagebox.showwarning) = self._saved
+
+
+def new_window():
+    root = tk.Tk()
+    win = gui.CheckerWindow(root, tk, filedialog, messagebox, ScrolledText)
+    root.update()
+    return root, win
+
+
+def pump(root, until, timeout=60.0):
+    deadline = time.monotonic() + timeout
+    while not until():
+        if time.monotonic() > deadline:
+            raise AssertionError("timed out waiting for the window")
+        root.update()
+        time.sleep(0.01)
+
+
+def run_and_wait(root, win):
+    win.run()
+    pump(root, lambda: not win.busy)
+    root.update()
+
+
+def report_text(win):
+    return win.report_box.get("1.0", "end-1c")
+
+
+def item(name):
+    def deco(fn):
+        def wrapper(*args):
+            try:
+                detail = fn(*args) or ""
+                RESULTS.append(("PASS", name, detail))
+            except Exception as exc:  # report every failure, keep going
+                RESULTS.append(("FAIL", name, f"{exc!r}\n{traceback.format_exc(limit=3)}"))
+        return wrapper
+    return deco
+
+
+@item("Real window opens and is mapped")
+def t_window(manifest, book, dialogs):
+    root, win = new_window()
+    try:
+        assert root.winfo_ismapped(), "window not mapped"
+        return f"Tk {root.tk.call('info', 'patchlevel')}, window {root.winfo_width()}x{root.winfo_height()}"
+    finally:
+        win.close()
+
+
+@item("Invalid input, then valid input")
+def t_invalid_then_valid(manifest, book, dialogs):
+    root, win = new_window()
+    try:
+        win.manifest_var.set(manifest + ".missing")
+        win.manuscript_var.set(book)
+        run_and_wait(root, win)
+        assert win.status_var.get() == "Result: ERROR - CHECK INCOMPLETE", win.status_var.get()
+        assert "RESULT: ERROR" in report_text(win)
+        win.manifest_var.set(manifest)
+        run_and_wait(root, win)
+        assert win.status_var.get().startswith("Result: PASS - supported text matches"), win.status_var.get()
+        assert str(win.save_button["state"]) == "normal"
+        assert str(win.run_button["state"]) == "normal"
+    finally:
+        win.close()
+
+
+@item("Window stays responsive during a long check")
+def t_responsive(manifest, book, dialogs):
+    root, win = new_window()
+    real = gui.run_check
+
+    def slow(*args):
+        time.sleep(3.0)
+        return real(*args)
+    gui.run_check = slow
+    try:
+        win.manifest_var.set(manifest)
+        win.manuscript_var.set(book)
+        ticks, timer = [], [None]
+
+        def tick():
+            ticks.append(time.perf_counter())
+            timer[0] = root.after(20, tick) if win.busy else None
+        win.run()
+        assert str(win.run_button["state"]) == "disabled"
+        assert win.status_var.get().startswith("Checking")
+        timer[0] = root.after(20, tick)
+        start = time.perf_counter()
+        pump(root, lambda: not win.busy)
+        gaps = [b - a for a, b in zip(ticks, ticks[1:])]
+        worst = max(gaps)
+        assert time.perf_counter() - start >= 2.9, "check finished too early"
+        assert worst < 0.5, f"event loop blocked for {worst:.2f} s"
+        assert win.status_var.get().startswith("Result: PASS")
+        return f"3 s check; {len(ticks)} event-loop ticks; longest gap {worst * 1000:.0f} ms"
+    finally:
+        gui.run_check = real
+        if timer[0] is not None:
+            root.after_cancel(timer[0])
+        win.close()
+
+
+@item("Report text can be selected and copied with Ctrl+C")
+def t_copy(manifest, book, dialogs):
+    root, win = new_window()
+    try:
+        win.manifest_var.set(manifest)
+        win.manuscript_var.set(book)
+        run_and_wait(root, win)
+        box = win.report_box
+        root.focus_force()
+        box.event_generate("<Button-1>", x=5, y=5)
+        root.update()
+        assert root.focus_get() is box, f"focus is on {root.focus_get()}"
+        box.tag_add("sel", "1.0", "3.0")
+        selected = box.get("sel.first", "sel.last")
+        root.clipboard_clear()
+        box.event_generate("<Control-c>")
+        root.update()
+        copied = root.clipboard_get()
+        assert copied == selected, f"clipboard {copied!r} != selection {selected!r}"
+        assert str(box["state"]) == "disabled", "report became editable"
+        box.event_generate("<Key>", keysym="x")   # typing must not change it
+        root.update()
+        assert report_text(win).startswith("PUBLISHING CHECKER REPORT")
+        return f"copied {len(copied)} characters"
+    finally:
+        win.close()
+
+
+@item("Save, cancel, overwrite and input protection")
+def t_save(manifest, book, dialogs):
+    root, win = new_window()
+    folder = os.path.dirname(book)
+    try:
+        win.manifest_var.set(manifest)
+        win.manuscript_var.set(book)
+        run_and_wait(root, win)
+        target = os.path.join(folder, "rapport – été.txt")
+        dialogs.save_answer = ""                       # Cancel
+        win.save()
+        assert not os.path.exists(target) and not dialogs.errors and not dialogs.infos, "cancel wrote something"
+        dialogs.save_answer = target                   # a new file
+        win.save()
+        with open(target, encoding="utf-8") as fh:
+            assert "RESULT: PASS" in fh.read()
+        assert dialogs.infos, "no confirmation shown"
+        write(target, "old report")                    # replace an existing report (dialog confirmed it)
+        win.save()
+        with open(target, encoding="utf-8") as fh:
+            assert "RESULT: PASS" in fh.read(), "existing report not replaced"
+        source = os.path.join(folder, "sources", "chapitre 1.txt")
+        with open(source, "rb") as fh:
+            before = fh.read()
+        dialogs.save_answer = source                   # an input file: must be refused
+        win.save()
+        with open(source, "rb") as fh:
+            assert fh.read() == before, "an input file was overwritten"
+        assert dialogs.errors and "input file" in dialogs.errors[-1], dialogs.errors
+        os.remove(target)
+    finally:
+        win.close()
+
+
+@item("Input edited after the check: flagged, saving refused")
+def t_changed_after(manifest, book, dialogs):
+    root, win = new_window()
+    win.WATCH_MS = 200
+    try:
+        win.manifest_var.set(manifest)
+        win.manuscript_var.set(book)
+        run_and_wait(root, win)
+        with open(book, "rb") as fh:
+            original = fh.read()
+        with open(book, "ab") as fh:
+            fh.write(b"\nAn added paragraph.\n")
+        pump(root, lambda: win.status_var.get().startswith("Input files changed"), timeout=10)
+        assert str(win.save_button["state"]) == "disabled"
+        with open(book, "wb") as fh:
+            fh.write(original)
+        run_and_wait(root, win)                        # rerun: current again
+        assert win.status_var.get().startswith("Result: PASS")
+        source = os.path.join(os.path.dirname(book), "sources", "chapitre 2.txt")
+        with open(source, "rb") as fh:
+            src = fh.read()
+        st = os.stat(source)
+        with open(source, "wb") as fh:                 # same size and time: only SHA-256 notices
+            fh.write(src.replace(b"She", b"Shi"))
+        os.utime(source, ns=(st.st_atime_ns, st.st_mtime_ns))
+        dialogs.errors.clear()
+        dialogs.save_answer = os.path.join(os.path.dirname(book), "never.txt")
+        win.save()
+        assert dialogs.errors and "chapitre 2.txt" in dialogs.errors[-1], dialogs.errors
+        assert not os.path.exists(dialogs.save_answer)
+        with open(source, "wb") as fh:
+            fh.write(src)
+    finally:
+        win.close()
+
+
+@item("Input edited during the check: ERROR, not PASS")
+def t_changed_during(manifest, book, dialogs):
+    root, win = new_window()
+    real = check.read_document
+    source = os.path.join(os.path.dirname(book), "sources", "chapitre 1.txt")
+    with open(source, "rb") as fh:
+        original = fh.read()
+
+    def read_then_edit(path, *args, **kw):
+        result = real(path, *args, **kw)
+        if path == book:
+            with open(source, "ab") as fh:
+                fh.write(b"\nLate edit.\n")
+        return result
+    check.read_document = read_then_edit
+    try:
+        win.manifest_var.set(manifest)
+        win.manuscript_var.set(book)
+        run_and_wait(root, win)
+        assert win.status_var.get() == "Result: ERROR - CHECK INCOMPLETE", win.status_var.get()
+        assert "Input changed during the check" in report_text(win)
+    finally:
+        check.read_document = real
+        with open(source, "wb") as fh:
+            fh.write(original)
+        win.close()
+
+
+@item("Selected file changed while checking: report not saveable")
+def t_paths_changed(manifest, book, dialogs):
+    root, win = new_window()
+    real = gui.run_check
+    started = threading.Event()
+
+    def slow(*args):
+        started.set()
+        time.sleep(1.0)
+        return real(*args)
+    gui.run_check = slow
+    try:
+        win.manifest_var.set(manifest)
+        win.manuscript_var.set(book)
+        win.run()
+        pump(root, started.is_set, timeout=10)
+        win.manuscript_var.set(book + " (other)")
+        pump(root, lambda: not win.busy)
+        assert win.status_var.get() == "Files changed while checking - click Run check again."
+        assert str(win.save_button["state"]) == "disabled"
+    finally:
+        gui.run_check = real
+        win.close()
+
+
+@item("Closing the window during a check")
+def t_close(manifest, book, dialogs):
+    root, win = new_window()
+    real = gui.run_check
+    started, done = threading.Event(), threading.Event()
+    errors = []
+    old_hook = threading.excepthook
+    threading.excepthook = lambda a: errors.append(a.exc_value)
+
+    def slow(*args):
+        started.set()
+        time.sleep(1.0)
+        try:
+            return real(*args)
+        finally:
+            done.set()
+    gui.run_check = slow
+    try:
+        win.manifest_var.set(manifest)
+        win.manuscript_var.set(book)
+        win.run()
+        while not started.is_set():
+            root.update()
+            time.sleep(0.01)
+        win.close()                                    # same handler as the window's X button
+        assert win.closing
+        try:
+            root.winfo_exists()
+            raise AssertionError("window still exists")
+        except tk.TclError:
+            pass                                       # destroyed, as intended
+        assert done.wait(10), "worker did not finish"
+        time.sleep(0.2)
+        assert not errors, f"worker raised: {errors}"
+        assert root.tk.call is not None
+    finally:
+        gui.run_check = real
+        threading.excepthook = old_hook
+
+
+def main():
+    print(f"Publishing Checker {__version__} - real window self-test")
+    print(f"System: {platform.system()} {platform.release()} ({platform.version()}), "
+          f"Python {platform.python_version()}, Tk {tk.TkVersion}")
+    base = tempfile.mkdtemp(prefix="pc-gui-")
+    folder = os.path.join(base, "Mes livres – été 2026", "copie de l'exemple")
+    os.makedirs(folder)
+    print(f"Test folder (spaces and non-ASCII characters): {folder}")
+    dialogs = Dialogs()
+    dialogs.install()
+    try:
+        manifest, book = build(folder)
+        for test in (t_window, t_invalid_then_valid, t_responsive, t_copy, t_save,
+                     t_changed_after, t_changed_during, t_paths_changed, t_close):
+            test(manifest, book, dialogs)
+    finally:
+        dialogs.restore()
+        shutil.rmtree(base, ignore_errors=True)
+    for status, name, detail in RESULTS:
+        print(f"{status}  {name}" + (f"  ({detail.splitlines()[0]})" if detail else ""))
+        if status == "FAIL":
+            print("      " + "\n      ".join(detail.splitlines()[1:]))
+    failed = sum(1 for r in RESULTS if r[0] == "FAIL")
+    print(f"{len(RESULTS) - failed} passed, {failed} failed.  "
+          "Not covered: visual appearance and the native file dialogs (answers were supplied by the script).")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

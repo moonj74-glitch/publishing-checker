@@ -15,8 +15,12 @@ def build_parser() -> argparse.ArgumentParser:
         prog="python -m publishing_checker",
         description="Compare approved chapter sources (listed in a JSON manifest) with an assembled "
                     "manuscript. Input files are only read, never changed.",
-        epilog="Exit status: 0 = PASS, 1 = DIFFERENCES found, 2 = ERROR / check incomplete "
-               "(including a report that could not be saved).")
+        epilog="Exit status: 0 = PASS or PASS (LIMITED COVERAGE), 1 = DIFFERENCES found, "
+               "2 = ERROR / check incomplete (including a report that could not be saved). The "
+               "report's last line is 'RESULT: PASS', 'RESULT: PASS (LIMITED COVERAGE)', "
+               "'RESULT: DIFFERENCES' or 'RESULT: ERROR'. PASS means the supported text matches "
+               "after the documented normalization; LIMITED COVERAGE means the files also contain "
+               "content that was not checked (listed in the report).")
     parser.add_argument("manifest", nargs="?", help="JSON manifest listing the approved chapter sources")
     parser.add_argument("manuscript", nargs="?", help="assembled manuscript (.txt or .docx)")
     parser.add_argument("--save-report", metavar="FILE.txt",
@@ -47,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.overwrite_report and not args.save_report:
         parser.error("--overwrite-report needs --save-report")
 
-    from .check import run_check
+    from .check import changed_inputs, run_check
     from .report import render
     from .saving import ReportSaveError, save_report
 
@@ -59,6 +63,11 @@ def main(argv: list[str] | None = None) -> int:
         return USAGE_EXIT
     sys.stdout.write(text)
     if args.save_report:
+        changed = changed_inputs(result)
+        if changed:
+            print("REPORT NOT SAVED: these input files changed after they were checked: "
+                  + ", ".join(rec.display for rec in changed) + ". Run the check again.", file=sys.stderr)
+            return USAGE_EXIT
         try:
             written = save_report(text, args.save_report, result.protected_paths(),
                                   overwrite=args.overwrite_report, inputs_known=result.inputs_known)

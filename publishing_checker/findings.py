@@ -21,6 +21,9 @@ class Finding:
     expected: str = ""      # excerpt of approved text
     actual: str = ""        # excerpt of manuscript text
     details: list[str] = field(default_factory=list)
+    # Manifest positions this finding concerns (0 = front matter); used for the
+    # per-chapter overview in the report.
+    chapter_numbers: list[int] = field(default_factory=list)
 
 
 @dataclass(frozen=True)

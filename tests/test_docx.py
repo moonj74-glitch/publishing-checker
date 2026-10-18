@@ -123,7 +123,7 @@ class DocxCannotPass(BookTestCase):
 
     def test_footnote_cannot_pass(self):
         xml = f'<w:p><w:r><w:t>{FIRST}</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>'
-        self.check_lossy(xml, "Unsupported content")
+        self.check_lossy(xml, "Native footnotes/endnotes")
 
     def test_symbol_cannot_pass(self):
         xml = f'<w:p><w:r><w:t>{FIRST}</w:t><w:sym w:font="Wingdings" w:char="F04A"/></w:r></w:p>'

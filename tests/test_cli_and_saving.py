@@ -113,6 +113,25 @@ class Cli(BookTestCase):
         self.assertEqual(code, 2)
 
 
+class UnicodePaths(BookTestCase):
+    def test_paths_with_spaces_and_non_ascii_characters(self):
+        folder = self.path("Mes livres – été 2026")
+        os.makedirs(folder)
+        self.make_book()
+        os.rename(self.path("sources"), os.path.join(folder, "sources"))
+        os.rename(self.path("manifest.json"), os.path.join(folder, "manifest – livre.json"))
+        manifest = os.path.join(folder, "manifest – livre.json")
+        book = os.path.join(folder, "Le Phare – manuscrit.txt")
+        with open(book, "w", encoding="utf-8") as fh:
+            fh.write("\n\n".join(book_lines()) + "\n")
+        report = os.path.join(folder, "rapport – été.txt")
+        code, out, _ = run_cli(manifest, book, "--save-report", report)
+        self.assertEqual(code, 0)
+        self.assertIn("Le Phare – manuscrit.txt", out)
+        with open(report, encoding="utf-8") as fh:
+            self.assertIn("RESULT: PASS", fh.read())
+
+
 class Saving(BookTestCase):
     def test_only_txt_reports(self):
         with self.assertRaises(ReportSaveError):

@@ -7,6 +7,7 @@ side in the report, never to accept a difference.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass
 from difflib import SequenceMatcher
@@ -14,8 +15,11 @@ from difflib import SequenceMatcher
 from .findings import DIFFERENCE, ERROR, NOTE, Finding, Paragraph
 
 EXCERPT = 160
-PAIR_THRESHOLD = 0.5
-PAIR_BLOCK_LIMIT = 40
+PAIR_THRESHOLD = 0.5      # similarity needed to show two paragraphs side by side as a change
+PAIR_EXACT_CELLS = 250_000  # blocks up to this many cells are aligned exactly (about 500 x 500)
+PAIR_WINDOW = 12            # band half-width (paragraphs) for larger blocks
+PAIR_MAX_CELLS = 300_000    # work limit for the offset band before switching to a narrower band
+MAX_CHANGES_LISTED = 6
 
 
 @dataclass
@@ -33,21 +37,95 @@ def excerpt(text: str, limit: int = EXCERPT) -> str:
 
 
 def _show(fragment: str) -> str:
-    """Quote a changed fragment so that empty/space/invisible changes are visible."""
+    """Quote a changed fragment so that empty/space/invisible changes are visible.
+
+    Short fragments containing punctuation, spaces or non-ASCII characters
+    also get their Unicode code points, so look-alikes (dash vs hyphen,
+    curly vs straight quote, Cyrillic vs Latin letter) can be told apart.
+    """
     if fragment == "":
         return "(nothing)"
     if fragment == " ":
         return "(a space)"
     shown = "".join(ch if ch.isprintable() else f"\\u{ord(ch):04X}" for ch in fragment)
     shown = excerpt(shown, 80)
-    if len(fragment) <= 3:
+    quote = "'" if '"' in shown else '"'
+    if len(fragment) <= 3 and any(not ch.isalnum() or ord(ch) > 127 for ch in fragment):
         codes = " ".join(f"U+{ord(ch):04X}" for ch in fragment)
-        return f'"{shown}" [{codes}]'
-    return f'"{shown}"'
+        return f"{quote}{shown}{quote} [{codes}]"
+    return f"{quote}{shown}{quote}"
 
 
-def pinpoint(expected: str, actual: str) -> tuple[str, str, str]:
-    """Return (expected excerpt, actual excerpt, change summary) around the change."""
+_TOKEN = re.compile(r"\w+|\s+|[^\w\s]")
+
+
+def _changed(e: str, a: str) -> str:
+    text = f"Changed {_show(e)} to {_show(a)}"
+    p = 0
+    while p < min(len(e), len(a)) and e[p] == a[p]:
+        p += 1
+    s = 0
+    while s < min(len(e), len(a)) - p and e[-1 - s] == a[-1 - s]:
+        s += 1
+    e_mid, a_mid = e[p: len(e) - s], a[p: len(a) - s]
+    # Point at easily-missed characters inside a longer fragment: spaces,
+    # punctuation, and non-ASCII look-alikes (e.g. Cyrillic "а" vs Latin "a").
+    if (p or s) and (e_mid or a_mid) and len(e_mid) <= 3 and len(a_mid) <= 3:
+        odd = any(not ch.isalnum() or ord(ch) > 127 for ch in e_mid + a_mid)
+        short = len(e) <= 3 and len(a) <= 3   # _show already lists code points
+        if odd and not (short and e_mid.strip() and a_mid.strip()):
+            text += f" ({_show(e_mid)} became {_show(a_mid)})"
+    return text
+
+
+def describe_changes(expected: str, actual: str) -> list[str]:
+    """List the changes between two paragraphs, e.g. 'Changed "said" to "whispered"'.
+
+    Words, single punctuation marks and spaces are compared as separate
+    tokens, so a punctuation-only change is named precisely.
+    """
+    et, at = list(_TOKEN.finditer(expected)), list(_TOKEN.finditer(actual))
+    ek, ak = [m.group() for m in et], [m.group() for m in at]
+    # Match the unchanged start and end first (linear); only the middle needs
+    # the slower sequence comparison. A typical copy-edit touches a few words.
+    p = 0
+    while p < min(len(ek), len(ak)) and ek[p] == ak[p]:
+        p += 1
+    s = 0
+    while s < min(len(ek), len(ak)) - p and ek[-1 - s] == ak[-1 - s]:
+        s += 1
+    changes = []
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, ek[p:len(ek) - s], ak[p:len(ak) - s],
+                                               autojunk=False).get_opcodes():
+        if tag == "equal":
+            continue
+        i1, i2, j1, j2 = i1 + p, i2 + p, j1 + p, j2 + p
+        e = expected[et[i1].start(): et[i2 - 1].end()] if i2 > i1 else ""
+        a = actual[at[j1].start(): at[j2 - 1].end()] if j2 > j1 else ""
+        if not (e.strip() and a.strip()) and any(ch.isalnum() for ch in e + a):
+            e, a = e.strip(), a.strip()  # "Added ' 9'" -> "Added '9'"
+        if not a:
+            line = f"Removed {_show(e)}"
+        elif not e:
+            line = f"Added {_show(a)}"
+        else:
+            line = _changed(e, a)
+        if not any(ch.isalnum() for ch in e + a):  # punctuation/space only: say where
+            before = next((m.group() for m in reversed(et[:i1]) if m.group().strip()), None)
+            line += f' after "{before}"' if before else " at the start of the paragraph"
+        changes.append(line)
+    if len(changes) > MAX_CHANGES_LISTED:
+        extra = len(changes) - MAX_CHANGES_LISTED
+        changes = changes[:MAX_CHANGES_LISTED] + [f"...and {extra} more change(s) in this paragraph"]
+    return changes
+
+
+def pinpoint(expected: str, actual: str, changes: list[str] | None = None) -> tuple[str, str, str]:
+    """Return (expected excerpt, actual excerpt, change summary) around the change.
+
+    The excerpts mark the changed region with [[ ]]; a long changed region is
+    shortened in the middle so the report stays readable.
+    """
     p = 0
     limit = min(len(expected), len(actual))
     while p < limit and expected[p] == actual[p]:
@@ -67,51 +145,149 @@ def pinpoint(expected: str, actual: str) -> tuple[str, str, str]:
     if s and expected[len(expected) - s].isalnum() and any(m[-1:].isalnum() for m in (e_mid, a_mid)):
         while s and expected[len(expected) - s].isalnum():
             s -= 1
-    e_mid, a_mid = mids()
     ctx = 40
 
     def window(text: str, mid_end: int) -> str:
         start = max(0, p - ctx)
         end = min(len(text), mid_end + ctx)
-        return (("…" if start else "") + text[start:p] + "[[" + text[p:mid_end] + "]]"
-                + text[mid_end:end] + ("…" if end < len(text) else ""))
+        mid = text[p:mid_end]
+        if len(mid) > 100:
+            mid = mid[:45] + " \u2026 " + mid[-45:]
+        return (("\u2026" if start else "") + text[start:p] + "[[" + mid + "]]"
+                + text[mid_end:end] + ("\u2026" if end < len(text) else ""))
 
     return (window(expected, len(expected) - s), window(actual, len(actual) - s),
-            f"Changed {_show(e_mid)} to {_show(a_mid)}")
+            "; ".join(describe_changes(expected, actual) if changes is None else changes))
+
+
+def _features(text: str) -> frozenset:
+    """Words, punctuation marks and adjacent pairs of them (case-folded)."""
+    tokens = [m.group().casefold() for m in _TOKEN.finditer(text) if not m.group().isspace()]
+    return frozenset(tokens) | frozenset(zip(tokens, tokens[1:]))
+
+
+def _similarity(a: str, b: str) -> float:
+    """Similarity 0..1 (Dice overlap of word/word-pair sets).
+
+    Used only to choose which paragraphs to show side by side; it never
+    decides whether text matches.
+    """
+    fa, fb = _features(a), _features(b)
+    if not fa or not fb:
+        return 0.0
+    return 2 * len(fa & fb) / (len(fa) + len(fb))
+
+
+def alignment_is_exact(n: int, m: int) -> bool:
+    """True when a block of n approved and m manuscript paragraphs is aligned
+    over the full table (exact optimum of the objective in _align_block)."""
+    return (n + 1) * (m + 1) <= PAIR_EXACT_CELLS
+
+
+def _band(n: int, m: int) -> list[tuple[int, int]]:
+    """For each row i (approved paragraphs used), the range of k (manuscript
+    paragraphs used) the alignment may visit. The band always contains the
+    start (0, 0) and the end (n, m) and is connected, so a path exists.
+
+    Small blocks use the full table. Larger blocks use a band around the
+    diagonal offset by the size difference (half-width PAIR_WINDOW); if that
+    still exceeds PAIR_MAX_CELLS, a band along the scaled diagonal."""
+    if alignment_is_exact(n, m):
+        return [(0, m)] * (n + 1)
+    d = m - n
+    rows = [(max(0, i + min(0, d) - PAIR_WINDOW), min(m, i + max(0, d) + PAIR_WINDOW)) for i in range(n + 1)]
+    if sum(hi - lo + 1 for lo, hi in rows) > PAIR_MAX_CELLS:
+        # Very unequal sizes: follow the scaled diagonal instead, then widen
+        # rows where needed so consecutive rows stay connected.
+        rows = [(max(0, i * m // n - PAIR_WINDOW), min(m, -(-i * m // n) + PAIR_WINDOW)) for i in range(n + 1)]
+        rows = [(lo, max(hi, rows[i + 1][0]) if i < n else hi) for i, (lo, hi) in enumerate(rows)]
+    return rows
 
 
 def _align_block(exp: list[Paragraph], act: list[Paragraph]):
-    """Pair up paragraphs of a replaced block for display (monotonic, greedy)."""
-    if len(exp) == len(act) == 1:
+    """Pair up the paragraphs of a replaced block for display.
+
+    Objective: among order-preserving pairings in which every pair is at
+    least PAIR_THRESHOLD similar, choose one with the maximum total
+    similarity (ties: pair before missing before added). Every paragraph
+    appears exactly once, as "changed", "missing" or "added".
+
+    Exactness: blocks with (n+1)*(m+1) <= PAIR_EXACT_CELLS are solved over
+    the full table, so the result is an exact optimum of that objective.
+    Larger blocks are searched only inside a band (see _band): the result
+    is optimal among pairings inside the band, but pairs further from the
+    diagonal than the band allows can be missed (shown as missing + added).
+
+    Cost: one similarity per visited cell, i.e. O(n*m) for exact blocks
+    (bounded by PAIR_EXACT_CELLS) and O(sum of band widths) otherwise
+    (bounded by PAIR_MAX_CELLS, or about n*(2*PAIR_WINDOW+1) + m for the
+    narrow band); each similarity costs time proportional to paragraph length.
+
+    Pairing only affects how differences are described; it never decides
+    whether text matches.
+    """
+    n, m = len(exp), len(act)
+    if n == m == 1:
         return [("changed", exp[0], act[0])]
-    if len(exp) > PAIR_BLOCK_LIMIT or len(act) > PAIR_BLOCK_LIMIT:
+    if not n or not m:
+        return [("missing", e) for e in exp] + [("added", a) for a in act]
+    fe = [_features(p.text) for p in exp]
+    fa = [_features(p.text) for p in act]
+    band = _band(n, m)
+    neg = float("-inf")
+    score: list[dict[int, float]] = [{} for _ in range(n + 1)]
+    move: list[dict[int, str]] = [{} for _ in range(n + 1)]
+    for i in range(n + 1):
+        lo, hi = band[i]
+        prev = score[i - 1] if i else None
+        row, how = score[i], move[i]
+        for k in range(lo, hi + 1):
+            if i == 0 and k == 0:
+                row[k], how[k] = 0.0, ""
+                continue
+            best, step = neg, ""
+            if i and k:
+                diag = prev.get(k - 1, neg)
+                if diag > neg and fe[i - 1] and fa[k - 1]:
+                    w = 2 * len(fe[i - 1] & fa[k - 1]) / (len(fe[i - 1]) + len(fa[k - 1]))
+                    if w >= PAIR_THRESHOLD:
+                        best, step = diag + w, "pair"
+            if i and prev.get(k, neg) > best:
+                best, step = prev[k], "missing"
+            if k and row.get(k - 1, neg) > best:
+                best, step = row[k - 1], "added"
+            if step:
+                row[k], how[k] = best, step
+    if m not in move[n]:  # cannot happen with a connected band; never fail the report over display
         return [("missing", e) for e in exp] + [("added", a) for a in act]
     events = []
-    j = 0
-    for e in exp:
-        best, best_ratio = None, PAIR_THRESHOLD
-        for k in range(j, len(act)):
-            ratio = SequenceMatcher(None, e.text, act[k].text, autojunk=False).ratio()
-            if ratio > best_ratio:
-                best, best_ratio = k, ratio
-        if best is None:
-            events.append(("missing", e))
-            continue
-        events.extend(("added", a) for a in act[j:best])
-        events.append(("changed", e, act[best]))
-        j = best + 1
-    events.extend(("added", a) for a in act[j:])
+    i, k = n, m
+    while i or k:
+        step = move[i][k]
+        if step == "pair":
+            events.append(("changed", exp[i - 1], act[k - 1]))
+            i, k = i - 1, k - 1
+        elif step == "missing":
+            events.append(("missing", exp[i - 1]))
+            i -= 1
+        else:
+            events.append(("added", act[k - 1]))
+            k -= 1
+    events.reverse()
     return events
 
 
 class Comparer:
-    def __init__(self, units: list[Unit], actual: list[Paragraph], manuscript_name: str):
+    def __init__(self, units: list[Unit], actual: list[Paragraph], manuscript_name: str,
+                 search_from: int = 0):
         self.units = units
+        self.search_from = search_from  # headings before this index belong to the front matter
         self.front = units[0]
         self.chapters = units[1:]
         self.actual = actual
         self.name = manuscript_name
         self.findings: list[Finding] = []
+        self.near_miss: dict[int, Paragraph] = {}   # chapter number -> similar-looking paragraph
         self.exp_counts = Counter(p.text for p in self._expected_sequence())
         self.act_counts = Counter(p.text for p in actual)
         self.approved_at: dict[str, str] = {}
@@ -129,12 +305,13 @@ class Comparer:
     def add(self, severity: str, kind: str, message: str, unit: Unit | None = None, **kw) -> None:
         self.findings.append(Finding(severity, kind, message,
                                      chapter=unit.label if unit else "",
-                                     protected=bool(unit and unit.protected), **kw))
+                                     protected=bool(unit and unit.protected),
+                                     chapter_numbers=[unit.number] if unit else [], **kw))
 
     # ------------------------------------------------------------------ run
     def run(self) -> list[Finding]:
         by_heading = {u.heading: u for u in self.chapters}
-        boundaries = [i for i, p in enumerate(self.actual) if p.text in by_heading]
+        boundaries = [i for i in range(self.search_from, len(self.actual)) if self.actual[i].text in by_heading]
         preamble_end = boundaries[0] if boundaries else len(self.actual)
         sections: dict[int, list[tuple[int, int, int]]] = {u.number: [] for u in self.chapters}
         for n, start in enumerate(boundaries):
@@ -170,10 +347,15 @@ class Comparer:
         for p in self.actual:
             u = keys.get(key(p.text))
             if u is not None and p.text != u.heading and p.text not in self.exp_counts:
+                self.near_miss.setdefault(u.number, p)
                 self.add(NOTE, "Possible altered heading",
                          f"Manuscript {p.location} looks like the heading of {u.label} but is not "
                          "identical, so it was not accepted as that chapter's heading.",
-                         u, manuscript=f"{self.name}, {p.location}", expected=u.heading, actual=p.text)
+                         u, manuscript=f"{self.name}, {p.location}", expected=u.heading, actual=p.text,
+                         details=describe_changes(u.heading, p.text) + [
+                             "If the manuscript heading is the correct one, copy it exactly into the "
+                             "manifest (watch curly vs straight quotes and dashes); otherwise correct "
+                             "the heading in the manuscript."])
 
     def _missing_chapter(self, u: Unit) -> None:
         present = sum(1 for p in u.body if self.act_counts[p.text] > 0)
@@ -185,6 +367,10 @@ class Comparer:
                       "the heading may be missing or altered (see other findings).")
         else:
             detail = f"{present} of its {total} approved paragraph(s) appear elsewhere in the manuscript."
+        similar = self.near_miss.get(u.number)
+        if similar is not None:
+            detail += (f" A similar heading was found at manuscript {similar.location}"
+                       " (see the note about it).")
         self.add(DIFFERENCE, "Missing chapter",
                  f"The exact heading of {u.label} was not found in the manuscript. {detail}",
                  u, source=u.source_name, expected=u.heading)
@@ -246,7 +432,8 @@ class Comparer:
             details.append(f"Out of place: {u.label} (found at manuscript {self.actual[found[pos][0]].location})")
         self.findings.append(Finding(DIFFERENCE, "Wrong chapter order",
                                      f"{len(moved)} chapter(s) are not in the manifest order.",
-                                     protected=any(u.protected for u in moved), details=details))
+                                     protected=any(u.protected for u in moved), details=details,
+                                     chapter_numbers=[u.number for u in moved]))
 
     def _classify_added(self, text: str) -> tuple[str, str]:
         approved = self.exp_counts[text]
@@ -296,10 +483,11 @@ class Comparer:
             ev = events[i]
             if ev[0] == "changed":
                 _, e, a = ev
-                ex, ac, summary = pinpoint(e.text, a.text)
+                changes = describe_changes(e.text, a.text)
+                ex, ac, _ = pinpoint(e.text, a.text, changes)
                 self.add(DIFFERENCE, "Changed passage", "Approved paragraph differs in the manuscript.", u,
                          source=f"{u.source_name}, {e.location}", manuscript=f"{self.name}, {a.location}",
-                         expected=ex, actual=ac, details=[summary])
+                         expected=ex, actual=ac, details=changes)
                 i += 1
                 continue
             if ev[0] == "breaks":
