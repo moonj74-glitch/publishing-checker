@@ -313,11 +313,12 @@ pass. It cannot judge how the window looks or click the native file dialogs (it 
 answers itself).
 
 `python -B tools/benchmark.py` times the check on artificial books in a temporary folder and verifies
-each result. Measured for version 1.3.1 on Linux (cloud machine, 4 CPUs, Python 3.11): a clean
-120,000-word book (40 chapters, `.docx` sources and manuscript) checked in about 0.1 s; with every
-paragraph edited, about 0.6 s, with all 1,200 changes correctly identified. A 300,000-word book with
-about ten edits in every paragraph took about 12 s (the window stays responsive meanwhile). Times on
-other computers will differ.
+each result. Measured on Linux (shared cloud machine, 4 CPUs, Python 3.11), with times varying
+between runs as the machine's load changed: a clean 120,000-word book (40 chapters, `.docx` sources
+and manuscript) checked in 0.1-0.25 s; with every paragraph edited, 0.6-1.1 s, with all 1,200 changes
+correctly identified. Versions 1.3.0 and 1.3.1 measured back to back took the same time. A
+300,000-word book with about ten edits in every paragraph took about 12 s (version 1.3.0; the
+window stays responsive meanwhile). Times on other computers will differ.
 
 ### Verified on Windows
 
