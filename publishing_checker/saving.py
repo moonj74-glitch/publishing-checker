@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tempfile
 
 
 class ReportSaveError(Exception):
@@ -48,12 +49,42 @@ def save_report(text: str, path: str, protected_paths: list[str], *,
                                   "so the approved source files are unknown. Choose a new file name.")
         if os.path.islink(target):
             raise ReportSaveError(f"Refusing to replace a link: {target}")
-    mode = "w" if overwrite else "x"   # "x" fails instead of replacing an existing file
+    data = text.replace("\n", os.linesep)
+    if overwrite and os.path.exists(target):
+        # Replace atomically: write a temporary file next to it, then swap it in,
+        # so a failed save (disk full, drive removed) never leaves a half-written report.
+        temp = None
+        try:
+            fd, temp = tempfile.mkstemp(prefix=".publishing-check-", suffix=".tmp", dir=parent)
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+                fh.write(data)
+            try:   # keep the replaced file's permissions (mkstemp creates owner-only files)
+                os.chmod(temp, os.stat(target).st_mode & 0o7777)
+            except OSError:
+                pass
+            os.replace(temp, target)
+        except OSError as exc:
+            if temp:
+                _remove_quietly(temp)
+            raise ReportSaveError(f"Could not save the report ({exc.strerror or exc}): {target}")
+        return target
     try:
-        with open(target, mode, encoding="utf-8", newline="") as fh:
-            fh.write(text.replace("\n", os.linesep))
+        fh = open(target, "x", encoding="utf-8", newline="")   # "x" never replaces an existing file
     except FileExistsError:
         raise ReportSaveError(f"A file with that name already exists and was left untouched: {target}")
     except OSError as exc:
         raise ReportSaveError(f"Could not save the report ({exc.strerror or exc}): {target}")
+    try:
+        with fh:
+            fh.write(data)
+    except OSError as exc:
+        _remove_quietly(target)   # we created it: do not leave a partial report behind
+        raise ReportSaveError(f"Could not save the report ({exc.strerror or exc}): {target}")
     return target
+
+
+def _remove_quietly(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass

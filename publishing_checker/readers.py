@@ -32,6 +32,7 @@ MAX_XML_BYTES = 200 * 1024 * 1024
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 STRICT_W = "http://purl.oclc.org/ooxml/wordprocessingml/main"
+MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 
 
@@ -274,29 +275,46 @@ def _header_footer_text(zf: zipfile.ZipFile, part: str) -> tuple[int, str, bool]
         if root is None:
             unreadable = True
             continue
-        text = normalize(" ".join(t.text or "" for t in root.iter(_w("t"))))
+        text = _literal_text(root)
         if text:
             count += 1
             first = first or text
     return count, first, unreadable
 
 
+def _literal_text(root: ET.Element) -> str:
+    """Text typed into a part, leaving out field results (page numbers, dates,
+    STYLEREF running heads ...), which Word generates rather than the author."""
+    in_simple = {id(t) for f in root.iter(_w("fldSimple")) for t in f.iter(_w("t"))}
+    fields: list[bool] = []   # one entry per open complex field (True once past "separate")
+    out = []
+    for el in root.iter():
+        if el.tag == _w("fldChar"):
+            kind = el.get(_w("fldCharType"))
+            if kind == "begin":
+                fields.append(False)
+            elif kind == "separate" and fields:
+                fields[-1] = True
+            elif kind == "end" and fields:
+                fields.pop()
+        elif el.tag == _w("t") and not fields and id(el) not in in_simple:
+            out.append(el.text or "")
+    return normalize(" ".join(out))
+
+
 SYMBOL_FONTS = {"symbol", "wingdings", "wingdings 2", "wingdings 3", "webdings", "zapf dingbats",
                 "marlett", "mt extra"}
 
 
-def _symbol_fonts(*roots: ET.Element | None) -> list[str]:
-    """Symbol fonts set anywhere in the given XML (direct formatting or styles)."""
+def _symbol_fonts(rfonts: ET.Element | None) -> set[str]:
+    """Symbol font names set by one <w:rFonts> element."""
     found = set()
-    for root in roots:
-        if root is None:
-            continue
-        for el in root.iter(_w("rFonts")):
-            for attr in ("ascii", "hAnsi", "cs", "eastAsia"):
-                name = el.get(_w(attr))
-                if name and name.strip().lower() in SYMBOL_FONTS:
-                    found.add(name.strip())
-    return sorted(found)
+    if rfonts is not None:
+        for attr in ("ascii", "hAnsi", "cs", "eastAsia"):
+            name = rfonts.get(_w(attr))
+            if name and name.strip().lower() in SYMBOL_FONTS:
+                found.add(name.strip())
+    return found
 
 
 class _StyleInfo:
@@ -316,11 +334,14 @@ class _StyleInfo:
         self.default: dict[str, str] = {}
         self.defaults_hidden = False
         self.defaults_numbered = False
+        self.defaults_fonts: set[str] = set()
         self.table_style_risk = False
+        self._font_cache: dict[tuple, set[str]] = {}
         if styles is None:
             return
         dd = styles.find(_w("docDefaults"))
         if dd is not None:
+            self.defaults_fonts = _symbol_fonts(dd.find(f"{_w('rPrDefault')}/{_w('rPr')}/{_w('rFonts')}"))
             v = dd.find(f"{_w('rPrDefault')}/{_w('rPr')}/{_w('vanish')}")
             self.defaults_hidden = v is not None and _is_true(v)
             n = dd.find(f"{_w('pPrDefault')}/{_w('pPr')}/{_w('numPr')}/{_w('numId')}")
@@ -365,6 +386,17 @@ class _StyleInfo:
     def character_hidden(self, rstyle: str | None) -> bool:
         return any(self._sets_vanish(st) for st in self._chain("character", rstyle))
 
+    def symbol_fonts(self, pstyle: str | None, rstyle: str | None) -> set[str]:
+        """Symbol fonts that the defaults or the styles in use may apply to a run
+        (conservative: any level naming a symbol font counts)."""
+        key = (pstyle, rstyle)
+        if key not in self._font_cache:
+            found = set(self.defaults_fonts)
+            for st in self._chain("paragraph", pstyle) + self._chain("character", rstyle):
+                found |= _symbol_fonts(st.find(f"{_w('rPr')}/{_w('rFonts')}"))
+            self._font_cache[key] = found
+        return self._font_cache[key]
+
     def paragraph_numbered(self, pstyle: str | None) -> bool:
         for st in self._chain("paragraph", pstyle):  # nearest numId wins; "0" = no numbering
             n = st.find(f"{_w('pPr')}/{_w('numPr')}/{_w('numId')}")
@@ -383,6 +415,8 @@ class _DocxExtractor:
         self.hidden_excerpts: list[str] = []
         self.numbered_excerpts: list[str] = []
         self.unknown: dict[str, int] = {}
+        self.symbol_fonts: set[str] = set()   # symbol fonts applying to runs that contain text
+        self._pstyle: str | None = None
 
     # Block level: body, table cells, content controls.
     def blocks(self, container: ET.Element, where: str) -> None:
@@ -442,6 +476,7 @@ class _DocxExtractor:
             numbered = self.styles.paragraph_numbered(pstyle)
         parts: list[str] = []
         hidden: list[str] = []
+        self._pstyle = pstyle
         self.inline(p, parts, hidden, self.styles.paragraph_hidden(pstyle))
         text = normalize("".join(parts))
         if hidden:
@@ -473,12 +508,16 @@ class _DocxExtractor:
 
     def run(self, r: ET.Element, parts: list[str], hidden: list[str], para_hidden: bool) -> None:
         rpr = r.find(_w("rPr"))
+        rs = rpr.find(_w("rStyle")) if rpr is not None else None
+        rstyle = rs.get(_w("val")) if rs is not None else None
         direct = rpr.find(_w("vanish")) if rpr is not None else None
         if direct is not None:  # direct formatting sets the absolute state
             is_hidden = _is_true(direct)
         else:
-            rs = rpr.find(_w("rStyle")) if rpr is not None else None
-            is_hidden = para_hidden or self.styles.character_hidden(rs.get(_w("val")) if rs is not None else None)
+            is_hidden = para_hidden or self.styles.character_hidden(rstyle)
+        if any(normalize(t.text or "") for t in r.findall(_w("t"))):
+            self.symbol_fonts |= _symbol_fonts(rpr.find(_w("rFonts")) if rpr is not None else None)
+            self.symbol_fonts |= self.styles.symbol_fonts(self._pstyle, rstyle)
         out = hidden if is_hidden else parts
         for child in r:
             tag = _local(child)
@@ -546,31 +585,43 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
               "so this file cannot pass.")
 
     # --- feature scan over the whole body: things the extractor cannot represent.
+    # Word stores some content twice inside <mc:AlternateContent>: a modern
+    # version (<mc:Choice>) and a compatibility copy (<mc:Fallback>). Fallback
+    # copies are counted only for features the rest of the document lacks, so
+    # one picture is not reported as two (and nothing is ever missed).
+    fallback = {id(el) for fb in body.iter("{%s}Fallback" % MC) for el in fb.iter()}
     counts: dict[str, int] = {}
+    fallback_counts: dict[str, int] = {}
     for el in body.iter():
         tag = el.tag if isinstance(el.tag, str) else ""
+        key = None
         if tag.startswith("{%s}" % W):
             local = tag[len(W) + 2:]
             if local in TRACKED:
-                counts["tracked"] = counts.get("tracked", 0) + 1
+                key = "tracked"
             elif local == "txbxContent":
-                counts["textbox"] = counts.get("textbox", 0) + 1
+                key = "textbox"
             elif local in ("footnoteReference", "endnoteReference"):
-                counts["notes"] = counts.get("notes", 0) + 1
+                key = "notes"
             elif local == "sym":
-                counts["sym"] = counts.get("sym", 0) + 1
+                key = "sym"
             elif local == "altChunk":
-                counts["altchunk"] = counts.get("altchunk", 0) + 1
+                key = "altchunk"
             elif local in GENERATED_TEXT:
-                counts["generated"] = counts.get("generated", 0) + 1
+                key = "generated"
             elif local in ("drawing", "pict", "object"):
-                counts["image"] = counts.get("image", 0) + 1
+                key = "image"
             elif local == "commentReference":
-                counts["comment"] = counts.get("comment", 0) + 1
+                key = "comment"
             elif local in ("fldChar", "fldSimple"):
-                counts["field"] = counts.get("field", 0) + 1
+                key = "field"
         elif tag.startswith("{%s}" % M) and tag.endswith(("}oMath", "}oMathPara")):
-            counts["math"] = counts.get("math", 0) + 1
+            key = "math"
+        if key:
+            target = fallback_counts if id(el) in fallback else counts
+            target[key] = target.get(key, 0) + 1
+    for key, n in fallback_counts.items():
+        counts.setdefault(key, n)
 
     if counts.get("tracked"):
         error("Tracked changes", f"contains {counts['tracked']} tracked-change (revision) mark(s). "
@@ -603,10 +654,6 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
              "headers and footers are not checked.")
     elif hf_unreadable:
         uncovered("has header/footer parts that could not be inspected; headers and footers are not checked.")
-    fonts = _symbol_fonts(body, styles)
-    if fonts:
-        uncovered(f"uses symbol font(s) ({', '.join(fonts)}). Text in a symbol font is compared as the "
-             "letters stored in the file, not as the symbols a reader sees.")
     if counts.get("comment"):
         uncovered(f"contains {counts['comment']} comment(s); comments are not part of the checked text.")
     if counts.get("field"):
@@ -615,6 +662,9 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
 
     extractor = _DocxExtractor(name, _StyleInfo(styles))
     extractor.blocks(body, "")
+    if extractor.symbol_fonts:
+        uncovered(f"uses symbol font(s) ({', '.join(sorted(extractor.symbol_fonts))}) for some text. Text in "
+                  "a symbol font is compared as the letters stored in the file, not as the symbols a reader sees.")
 
     if extractor.hidden_excerpts:
         error("Hidden text", f"contains {len(extractor.hidden_excerpts)} paragraph(s) with hidden text "

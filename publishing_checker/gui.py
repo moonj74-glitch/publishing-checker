@@ -16,6 +16,7 @@ import queue
 import sys
 import threading
 
+from . import __version__
 from .check import DIFFERENCES, INCOMPLETE, PASS, PASS_LIMITED, changed_inputs, run_check
 from .report import render
 from .saving import ReportSaveError, save_report
@@ -53,7 +54,7 @@ class CheckerWindow:
         self.snapshot: dict[str, object] = {}
         self.timers: set = set()      # pending root.after() ids, cancelled on close
 
-        root.title("Publishing Checker")
+        root.title(f"Publishing Checker {__version__}")
         root.geometry("900x650")
         root.minsize(600, 400)
         root.protocol("WM_DELETE_WINDOW", self.close)

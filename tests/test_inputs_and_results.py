@@ -56,7 +56,8 @@ class ResultWording(BookTestCase):
         manifest = self.make_book()
         self.write_docx("sources/ch1.docx", [f"<w:p><w:r><w:t>{CHAPTERS[0][1][0]}</w:t></w:r>{DRAWING}</w:p>"]
                         + CHAPTERS[0][1][1:])
-        text = open(manifest, encoding="utf-8").read().replace("sources/ch1.txt", "sources/ch1.docx")
+        with open(manifest, encoding="utf-8") as fh:
+            text = fh.read().replace("sources/ch1.txt", "sources/ch1.docx")
         self.write_text("manifest.json", text)
         self.assertEqual(self.check_txt(book_lines(), manifest).status, "PASS (LIMITED COVERAGE)")
 

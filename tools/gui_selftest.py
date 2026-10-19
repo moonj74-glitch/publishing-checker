@@ -118,6 +118,7 @@ def t_window(manifest, book, dialogs):
     root, win = new_window()
     try:
         assert root.winfo_ismapped(), "window not mapped"
+        assert root.title() == f"Publishing Checker {__version__}", root.title()
         return f"Tk {root.tk.call('info', 'patchlevel')}, window {root.winfo_width()}x{root.winfo_height()}"
     finally:
         win.close()
@@ -188,7 +189,9 @@ def t_copy(manifest, book, dialogs):
         root.focus_force()
         box.event_generate("<Button-1>", x=5, y=5)
         root.update()
-        assert root.focus_get() is box, f"focus is on {root.focus_get()}"
+        # Windows may keep another program in the foreground (focus-stealing
+        # protection); Tk still records the widget that holds focus in this window.
+        assert box in (root.focus_get(), root.focus_lastfor()), f"focus is on {root.focus_get()}"
         box.tag_add("sel", "1.0", "3.0")
         selected = box.get("sel.first", "sel.last")
         root.clipboard_clear()
@@ -362,7 +365,6 @@ def t_close(manifest, book, dialogs):
         assert done.wait(10), "worker did not finish"
         time.sleep(0.2)
         assert not errors, f"worker raised: {errors}"
-        assert root.tk.call is not None
     finally:
         gui.run_check = real
         threading.excepthook = old_hook
