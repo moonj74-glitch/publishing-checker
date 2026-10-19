@@ -4,6 +4,7 @@ import contextlib
 import io
 import os
 import unittest
+from unittest import mock
 
 from publishing_checker import cli
 from publishing_checker.check import run_check
@@ -197,3 +198,56 @@ class Gui(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AtomicSaving(BookTestCase):
+    """A failed save never leaves a damaged or half-written report behind."""
+
+    def test_failed_replace_keeps_the_old_report(self):
+        target = self.write_text("report.txt", "old report")
+        with mock.patch("os.replace", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(ReportSaveError):
+                save_report("new report", target, [], overwrite=True)
+        with open(target, encoding="utf-8") as fh:
+            self.assertEqual(fh.read(), "old report")
+        self.assertEqual(sorted(os.listdir(self.dir)), ["report.txt"])     # temporary file removed
+
+    def test_failed_new_save_leaves_no_partial_file(self):
+        target = self.path("report.txt")
+        real_open = open
+
+        class Failing:
+            def __init__(self, fh):
+                self.fh = fh
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.fh.close()
+
+            def write(self, data):
+                self.fh.write(data[:10])
+                raise OSError(28, "No space left on device")
+
+        def fake_open(path, mode="r", *args, **kw):
+            fh = real_open(path, mode, *args, **kw)
+            return Failing(fh) if path == target and mode == "x" else fh
+        with mock.patch("builtins.open", side_effect=fake_open):
+            with self.assertRaises(ReportSaveError):
+                save_report("a long report text", target, [])
+        self.assertFalse(os.path.exists(target))
+
+    def test_unwritable_folder_is_a_clear_error(self):
+        target = self.write_text("report.txt", "old report")
+        with mock.patch("tempfile.mkstemp", side_effect=PermissionError(13, "Permission denied")):
+            with self.assertRaises(ReportSaveError) as ctx:
+                save_report("new", target, [], overwrite=True)
+        self.assertIn("Permission denied", str(ctx.exception))
+
+    @unittest.skipIf(os.name == "nt", "POSIX permissions")
+    def test_replaced_report_keeps_its_permissions(self):
+        target = self.write_text("report.txt", "old")
+        os.chmod(target, 0o644)
+        save_report("new", target, [], overwrite=True)
+        self.assertEqual(os.stat(target).st_mode & 0o777, 0o644)

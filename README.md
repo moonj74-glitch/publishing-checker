@@ -201,6 +201,9 @@ also give line numbers, and table text gives table/row/cell.
 `RESULT: PASS (LIMITED COVERAGE)`, so a script that compares the last line with `RESULT: PASS`
 exactly must also accept the new form (or simply use the exit status). The report also has a new
 INPUTS CHECKED section, and the per-chapter overview says "text matches" instead of "OK".
+*Changed in 1.3.1:* Word files whose only "unchecked" content was a page-number footer, a symbol
+font defined but not applied to any text, or a picture counted twice now give a plain `PASS`
+instead of `PASS (LIMITED COVERAGE)`, and pictures/text boxes are no longer counted twice.
 
 ### What a PASS proves, and what it does not
 
@@ -257,9 +260,13 @@ any other paragraph.
   relationships; a styles part that is missing or unreadable is an ERROR. This check is deliberately
   cautious, so a style that switches hidden text on and then off again is still reported.
 - **Not checked** (the result becomes PASS (LIMITED COVERAGE) and lists it under "Not covered by this PASS"):
-  pictures, drawings, charts and embedded objects (including any text in them), headers and footers
-  that contain text, comments, and symbol fonts. Informational notes also mark tables (text
-  compared, layout not) and fields (compared as last saved).
+  pictures, drawings, charts and embedded objects (including any text in them); headers and footers
+  that contain typed text (a header or footer holding only automatic fields such as page numbers
+  is not reported, because that text is generated, not written); comments; and symbol fonts that
+  are applied to text (directly, through a style in use, or through the document defaults; a
+  symbol-font style that no text uses is not reported). Informational notes also mark tables
+  (text compared, layout not) and fields (compared as last saved). Word keeps a compatibility copy
+  of some pictures and text boxes; each is counted once.
 - Not supported: `.doc`, `.rtf`, `.odt`, `.pdf`, `.epub`, "Strict Open XML" `.docx`.
 
 ## 8. Saving reports safely
@@ -269,7 +276,9 @@ By default nothing is written: the report is only shown. A report is saved only 
 
 - it must be a `.txt` file;
 - an existing file is never replaced unless you explicitly allow it (`--overwrite-report`, or
-  confirming the replace question in the save dialog);
+  confirming the replace question in the save dialog). A replacement is written to a temporary
+  file first and then swapped in, so a failed save (disk full, drive removed) leaves the old
+  report intact; a failed new save leaves no partial file;
 - the manifest, the approved sources and the manuscript can **never** be replaced, even with
   permission (also checked through links and alternative spellings of the same path);
 - if any input file changed after it was checked (its SHA-256 fingerprint differs), the report is
@@ -304,7 +313,7 @@ pass. It cannot judge how the window looks or click the native file dialogs (it 
 answers itself).
 
 `python -B tools/benchmark.py` times the check on artificial books in a temporary folder and verifies
-each result. Measured for version 1.3.0 on Linux (cloud machine, 4 CPUs, Python 3.11): a clean
+each result. Measured for version 1.3.1 on Linux (cloud machine, 4 CPUs, Python 3.11): a clean
 120,000-word book (40 chapters, `.docx` sources and manuscript) checked in about 0.1 s; with every
 paragraph edited, about 0.6 s, with all 1,200 changes correctly identified. A 300,000-word book with
 about ten edits in every paragraph took about 12 s (the window stays responsive meanwhile). Times on
@@ -325,11 +334,11 @@ September 27, 2026, on Windows with Python 3.14.7 / Tk 9.0:
 The expanded 110-test suite was also verified on Windows: 108 passed and the same 2 expected tests
 were skipped.
 
-These Windows results are for version 1.0.0. Versions 1.1.0 to 1.3.0 have **not yet been verified
+These Windows results are for version 1.0.0. Versions 1.1.0 to 1.3.1 have **not yet been verified
 on Windows**. That covers the launchers, the real window with its background check, the native file
 dialogs, and Windows paths.
 
-For version 1.3.0 the real window was tested on **Linux** (Python 3.12.3, Tk 8.6.14, virtual
+For version 1.3.1 the real window was tested on **Linux** (Python 3.12.3, Tk 8.6.14, virtual
 display) with `tools/gui_selftest.py`: all 9 items passed, and the longest pause of the window
 during a 3-second check was about 25 ms. This is evidence for the window logic, not for Windows.
 
