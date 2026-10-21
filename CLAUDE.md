@@ -54,7 +54,7 @@ the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KN
 |---|---|---|
 | 1.0.0 | PR #1, `main` `fcc278a` | Verified on Windows (Python 3.14.7 / Tk 9.0): 87 and later 110 tests passed with 2 expected skips; real window exercised; launcher fallback to `python` worked. |
 | 1.1.0 - 1.3.1 | PRs #2-#4, `main` `54f29f5` | Linux evidence only. |
-| **1.3.2** | branch `claude/brave-wozniak-fl6puf`, PR to `main` (ready for review, not merged) | Release candidate, waiting for Windows verification. |
+| **1.3.2** | PR #5 from branch `claude/brave-wozniak-fl6puf` (ready for review, not merged) | Release candidate, waiting for Windows verification. |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session
 type (HTTP 403), and publication must follow Windows verification of the exact candidate anyway.
