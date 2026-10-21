@@ -161,17 +161,121 @@ TRACKED = {
 }
 # Run children producing visible text that is not stored in <w:t>.
 GENERATED_TEXT = {"pgNum", "dayShort", "dayLong", "monthShort", "monthLong", "yearShort", "yearLong"}
-# Elements that carry no main-body text and are skipped on purpose.
-BLOCK_SKIP = {"sectPr", "bookmarkStart", "bookmarkEnd", "proofErr", "permStart", "permEnd",
-              "commentRangeStart", "commentRangeEnd", "moveFromRangeStart", "moveFromRangeEnd",
-              "moveToRangeStart", "moveToRangeEnd", "customXmlPr", "sdtPr", "sdtEndPr",
-              "tblPr", "tblGrid", "trPr", "tcPr", "tblPrEx", "pPr", "rPr"}
-PARA_DESCEND = {"hyperlink", "smartTag", "fldSimple", "customXml", "dir", "bdo", "ins", "moveTo"}
-PARA_SKIP_REVISION = {"del", "moveFrom"}
-RUN_SKIP = {"rPr", "lastRenderedPageBreak", "fldChar", "instrText", "delInstrText",
-            "commentReference", "annotationRef", "footnoteReference", "endnoteReference",
-            "footnoteRef", "endnoteRef", "separator", "continuationSeparator", "drawing",
-            "pict", "object", "sym", "ruby", "contentPart", "delText"}
+
+# ---- Recognised content, by position (namespace-aware) ----------------------
+# Every element in the main text is either extracted, skipped because it is
+# listed below with a reason, or reported by name as unrecognised content
+# (NOT_CHECKED), so no content can disappear silently. Elements from other
+# namespaces never count as Word elements, even with names such as p, r or t.
+
+# Harmless metadata: these never hold main-body text, so skipping them loses
+# nothing. (Any <w:t> found inside them is still caught by the omitted-text check.)
+METADATA_REASONS = {
+    "pPr": "paragraph formatting",
+    "rPr": "character formatting",
+    "sectPr": "section page layout (header/footer text is inspected separately)",
+    "tblPr": "table formatting",
+    "tblGrid": "table column widths",
+    "trPr": "table row formatting",
+    "tblPrEx": "table formatting exceptions for a row",
+    "tcPr": "table cell formatting",
+    "sdtPr": "content-control settings (the displayed content is in sdtContent)",
+    "sdtEndPr": "content-control end formatting",
+    "customXmlPr": "custom XML tag settings",
+    "smartTagPr": "smart tag settings",
+    "fldData": "stored data of a field (its result text is compared)",
+    "bookmarkStart": "invisible bookmark anchor",
+    "bookmarkEnd": "invisible bookmark anchor",
+    "commentRangeStart": "comment anchor (comments are reported separately)",
+    "commentRangeEnd": "comment anchor (comments are reported separately)",
+    "permStart": "editing-permission marker",
+    "permEnd": "editing-permission marker",
+    "proofErr": "spelling/grammar check mark",
+    "lastRenderedPageBreak": "page-break position cached by Word",
+    "fldChar": "field begin/separate/end marker (the field result is compared)",
+    "instrText": "field code, not displayed (the field result is compared)",
+    "annotationRef": "number mark used inside comments",
+    "footnoteRef": "number mark used inside footnotes",
+    "endnoteRef": "number mark used inside endnotes",
+    "separator": "footnote separator line",
+    "continuationSeparator": "footnote continuation line",
+    "moveFromRangeStart": "tracked-move range (tracked changes are an ERROR)",
+    "moveFromRangeEnd": "tracked-move range (tracked changes are an ERROR)",
+    "moveToRangeStart": "tracked-move range (tracked changes are an ERROR)",
+    "moveToRangeEnd": "tracked-move range (tracked changes are an ERROR)",
+    "customXmlInsRangeStart": "tracked custom-XML range (tracked changes are an ERROR)",
+    "customXmlInsRangeEnd": "tracked custom-XML range (tracked changes are an ERROR)",
+    "customXmlDelRangeStart": "tracked custom-XML range (tracked changes are an ERROR)",
+    "customXmlDelRangeEnd": "tracked custom-XML range (tracked changes are an ERROR)",
+    "customXmlMoveFromRangeStart": "tracked custom-XML range (tracked changes are an ERROR)",
+    "customXmlMoveFromRangeEnd": "tracked custom-XML range (tracked changes are an ERROR)",
+    "customXmlMoveToRangeStart": "tracked custom-XML range (tracked changes are an ERROR)",
+    "customXmlMoveToRangeEnd": "tracked custom-XML range (tracked changes are an ERROR)",
+}
+# Content the feature scan in _read_docx reports itself (as ERROR or NOT_CHECKED).
+REPORTED_REASONS = {
+    "del": "tracked deletion (ERROR)", "moveFrom": "tracked move (ERROR)",
+    "delText": "deleted text of a tracked change (ERROR)",
+    "delInstrText": "deleted field code of a tracked change (ERROR)",
+    "altChunk": "embedded document (ERROR)", "subDoc": "linked subdocument (ERROR)",
+    "sym": "inserted symbol (ERROR)", "footnoteReference": "native footnote (ERROR)",
+    "endnoteReference": "native endnote (ERROR)", "commentReference": "comment (not checked)",
+    "drawing": "picture or drawing (not checked)", "pict": "picture or drawing (not checked)",
+    "object": "embedded object (not checked)", "contentPart": "ink or other content part (not checked)",
+    "ruby": "phonetic guide (its text is reported as omitted)",
+    **{name: "automatic page-number or date text (ERROR)" for name in GENERATED_TEXT},
+}
+_RANGES = {n for n in METADATA_REASONS if n.endswith(("Start", "End")) or n == "proofErr"}
+_q = {n: _w(n) for n in list(METADATA_REASONS) + list(REPORTED_REASONS) + [
+    "p", "r", "t", "tbl", "tr", "tc", "sdt", "sdtContent", "customXml", "ins", "moveTo",
+    "hyperlink", "smartTag", "fldSimple", "dir", "bdo", "tab", "ptab", "br", "cr", "noBreakHyphen",
+    "softHyphen"]}
+MATH = {"{%s}oMath" % M, "{%s}oMathPara" % M}           # equations (ERROR)
+BLOCK_KNOWN = {_q[n] for n in _RANGES | {"sectPr", "del", "moveFrom", "altChunk", "subDoc"}} | MATH
+INLINE_KNOWN = {_q[n] for n in _RANGES | {"pPr", "smartTagPr", "customXmlPr", "fldData", "del", "moveFrom",
+                                         "subDoc"}} | MATH
+INLINE_WRAPPERS = {_q[n] for n in ("hyperlink", "smartTag", "fldSimple", "customXml", "dir", "bdo", "ins", "moveTo")}
+RUN_KNOWN = {_q[n] for n in ("rPr", "lastRenderedPageBreak", "fldChar", "instrText", "annotationRef",
+                             "footnoteRef", "endnoteRef", "separator", "continuationSeparator",
+                             "delText", "delInstrText", "sym", "footnoteReference", "endnoteReference",
+                             "commentReference", "drawing", "pict", "object", "contentPart", "ruby",
+                             *GENERATED_TEXT)}
+GRID_KNOWN = {_q[n] for n in _RANGES | {"del", "moveFrom"}}   # inside tables and rows
+GRAPHICS = {_q[n] for n in ("drawing", "pict", "object", "contentPart")}
+
+PREFIXES = {W: "w", MC: "mc", M: "m",
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships": "r",
+            "http://schemas.microsoft.com/office/word/2010/wordml": "w14",
+            "http://schemas.microsoft.com/office/word/2012/wordml": "w15",
+            "urn:schemas-microsoft-com:vml": "v",
+            "http://schemas.openxmlformats.org/drawingml/2006/main": "a"}
+
+
+def _qname(el: ET.Element) -> str:
+    """Readable qualified name, e.g. "w:subDoc" or "{urn:example}note"."""
+    tag = el.tag if isinstance(el.tag, str) else "(non-element node)"
+    if tag.startswith("{"):
+        ns, local = tag[1:].split("}", 1)
+        prefix = PREFIXES.get(ns)
+        return f"{prefix}:{local}" if prefix else f"{{{ns}}}{local}"
+    return tag
+
+
+def _has_text(el: ET.Element) -> bool:
+    """True if the element contains any non-blank character data."""
+    for sub in el.iter():
+        if normalize(sub.text or "") or (sub is not el and normalize(sub.tail or "")):
+            return True
+    return False
+
+
+def _is_graphic(el: ET.Element) -> bool:
+    """A picture/drawing/object, or a run holding only those (Word's usual
+    alternate-content forms, reported by the feature scan)."""
+    if el.tag in GRAPHICS:
+        return True
+    return el.tag == _q["r"] and all(c.tag in GRAPHICS or c.tag in (_q["rPr"], _q["lastRenderedPageBreak"])
+                                     for c in el)
 
 
 def _is_true(elem: ET.Element) -> bool:
@@ -414,53 +518,113 @@ class _DocxExtractor:
         self.tables = 0
         self.hidden_excerpts: list[str] = []
         self.numbered_excerpts: list[str] = []
-        self.unknown: dict[str, int] = {}
+        self.unrecognized: dict[tuple[str, str], list] = {}   # (name, position) -> [count, has text]
         self.symbol_fonts: set[str] = set()   # symbol fonts applying to runs that contain text
         self._pstyle: str | None = None
 
-    # Block level: body, table cells, content controls.
-    def blocks(self, container: ET.Element, where: str) -> None:
-        for child in container:
-            tag = _local(child)
-            if child.tag == _w("p"):
-                self.paragraph(child, where)
-            elif child.tag == _w("tbl"):
-                self.table(child)
-            elif child.tag == _w("sdt"):
-                content = child.find(_w("sdtContent"))
-                if content is not None:
-                    self.blocks(content, where)
-            elif child.tag in (_w("customXml"), _w("ins"), _w("moveTo")):
-                self.blocks(child, where)
-            elif child.tag.startswith("{%s}" % W) and (tag in BLOCK_SKIP or tag in TRACKED):
+    def unrecognised(self, el: ET.Element, position: str) -> None:
+        entry = self.unrecognized.setdefault((_qname(el), position), [0, False])
+        entry[0] += 1
+        entry[1] = entry[1] or _has_text(el)
+
+    def content_control(self, sdt: ET.Element, position: str, handle) -> None:
+        for child in sdt:
+            if child.tag == _q["sdtContent"]:
+                handle(child)
+            elif child.tag not in (_q["sdtPr"], _q["sdtEndPr"]):
+                self.unrecognised(child, f"in a content control {position}")
+
+    def alternate(self, ac: ET.Element, position: str) -> None:
+        """<mc:AlternateContent>: Word's modern version (Choice) plus a
+        compatibility copy (Fallback). Pictures/drawings in it are reported by
+        the feature scan (each once); anything else is unrecognised."""
+        for branch in ac:
+            if branch.tag not in ("{%s}Choice" % MC, "{%s}Fallback" % MC):
+                self.unrecognised(branch, f"in alternate content {position}")
                 continue
-            else:
-                self.unknown[tag] = self.unknown.get(tag, 0) + 1
+            for item in branch:
+                if not _is_graphic(item):
+                    self.unrecognised(item, f"in alternate content {position}")
+
+    # Block level: body, table cells, content controls, wrappers.
+    def blocks(self, container: ET.Element, where: str, position: str = "between paragraphs") -> None:
+        for child in container:
+            self.block(child, where, position)
+
+    def block(self, el: ET.Element, where: str, position: str) -> None:
+        tag = el.tag
+        if tag == _q["p"]:
+            self.paragraph(el, where)
+        elif tag == _q["tbl"]:
+            self.table(el)
+        elif tag == _q["sdt"]:
+            self.content_control(el, position, lambda c: self.blocks(c, where, position))
+        elif tag == _q["customXml"]:
+            for child in el:
+                if child.tag != _q["customXmlPr"]:
+                    self.block(child, where, position)
+        elif tag in (_q["ins"], _q["moveTo"]):
+            self.blocks(el, where, position)
+        elif tag in BLOCK_KNOWN:
+            pass
+        elif tag == "{%s}AlternateContent" % MC:
+            self.alternate(el, position)
+        else:
+            self.unrecognised(el, position)
 
     def table(self, tbl: ET.Element) -> None:
         self.tables += 1
-        number = self.tables
-        row_no = 0
-        for row in self._rows(tbl):
-            row_no += 1
-            cell_no = 0
-            for cell in self._cells(row):
-                cell_no += 1
-                self.blocks(cell, f"table {number}, row {row_no}, cell {cell_no}")
+        number, rows = self.tables, [0]
 
-    def _rows(self, parent: ET.Element):
-        for child in parent:
-            if child.tag == _w("tr"):
-                yield child
-            elif child.tag in (_w("sdt"), _w("customXml"), _w("sdtContent"), _w("ins"), _w("moveTo")):
-                yield from self._rows(child)
+        def row_container(container: ET.Element, metadata: tuple) -> None:
+            for child in container:
+                tag = child.tag
+                if tag in metadata:
+                    continue
+                if tag == _q["tr"]:
+                    rows[0] += 1
+                    self.row(child, number, rows[0])
+                elif tag == _q["sdt"]:
+                    self.content_control(child, "in a table", lambda c: row_container(c, ()))
+                elif tag == _q["customXml"]:
+                    row_container(child, (_q["customXmlPr"],))
+                elif tag in (_q["ins"], _q["moveTo"]):
+                    row_container(child, ())
+                elif tag in GRID_KNOWN:
+                    pass
+                elif tag == "{%s}AlternateContent" % MC:
+                    self.alternate(child, "in a table")
+                else:
+                    self.unrecognised(child, "in a table")
+        row_container(tbl, (_q["tblPr"], _q["tblGrid"]))
 
-    def _cells(self, row: ET.Element):
-        for child in row:
-            if child.tag == _w("tc"):
-                yield child
-            elif child.tag in (_w("sdt"), _w("customXml"), _w("sdtContent"), _w("ins"), _w("moveTo")):
-                yield from self._cells(child)
+    def row(self, tr: ET.Element, number: int, row_no: int) -> None:
+        cells = [0]
+
+        def cell_container(container: ET.Element, metadata: tuple) -> None:
+            for child in container:
+                tag = child.tag
+                if tag in metadata:
+                    continue
+                if tag == _q["tc"]:
+                    cells[0] += 1
+                    where = f"table {number}, row {row_no}, cell {cells[0]}"
+                    for item in child:
+                        if item.tag != _q["tcPr"]:
+                            self.block(item, where, "in a table cell")
+                elif tag == _q["sdt"]:
+                    self.content_control(child, "in a table row", lambda c: cell_container(c, ()))
+                elif tag == _q["customXml"]:
+                    cell_container(child, (_q["customXmlPr"],))
+                elif tag in (_q["ins"], _q["moveTo"]):
+                    cell_container(child, ())
+                elif tag in GRID_KNOWN:
+                    pass
+                elif tag == "{%s}AlternateContent" % MC:
+                    self.alternate(child, "in a table row")
+                else:
+                    self.unrecognised(child, "in a table row")
+        cell_container(tr, (_q["trPr"], _q["tblPrEx"]))
 
     def paragraph(self, p: ET.Element, where: str) -> None:
         ppr = p.find(_w("pPr"))
@@ -491,20 +655,20 @@ class _DocxExtractor:
 
     def inline(self, parent: ET.Element, parts: list[str], hidden: list[str], para_hidden: bool) -> None:
         for child in parent:
-            tag = _local(child)
-            if child.tag == _w("r"):
+            tag = child.tag
+            if tag == _q["r"]:
                 self.run(child, parts, hidden, para_hidden)
-            elif child.tag == _w("sdt"):
-                content = child.find(_w("sdtContent"))
-                if content is not None:
-                    self.inline(content, parts, hidden, para_hidden)
-            elif child.tag.startswith("{%s}" % W) and tag in PARA_DESCEND:
+            elif tag == _q["sdt"]:
+                self.content_control(child, "in a paragraph",
+                                     lambda c: self.inline(c, parts, hidden, para_hidden))
+            elif tag in INLINE_WRAPPERS:
                 self.inline(child, parts, hidden, para_hidden)
-            elif child.tag.startswith("{%s}" % W) and (tag in BLOCK_SKIP or tag in TRACKED
-                                                      or tag in PARA_SKIP_REVISION):
-                continue
+            elif tag in INLINE_KNOWN:
+                pass
+            elif tag == "{%s}AlternateContent" % MC:
+                self.alternate(child, "in a paragraph")
             else:
-                self.unknown[tag] = self.unknown.get(tag, 0) + 1
+                self.unrecognised(child, "in a paragraph")
 
     def run(self, r: ET.Element, parts: list[str], hidden: list[str], para_hidden: bool) -> None:
         rpr = r.find(_w("rPr"))
@@ -520,25 +684,22 @@ class _DocxExtractor:
             self.symbol_fonts |= self.styles.symbol_fonts(self._pstyle, rstyle)
         out = hidden if is_hidden else parts
         for child in r:
-            tag = _local(child)
-            if child.tag == _w("t"):
+            tag = child.tag
+            if tag == _q["t"]:
                 self.consumed.add(id(child))
                 out.append(child.text or "")
-            elif child.tag in (_w("tab"), _w("ptab"), _w("br"), _w("cr")):
+            elif tag in (_q["tab"], _q["ptab"], _q["br"], _q["cr"]):
                 out.append(" ")
-            elif child.tag == _w("noBreakHyphen"):
+            elif tag == _q["noBreakHyphen"]:
                 out.append("-")
-            elif child.tag == _w("softHyphen"):
+            elif tag == _q["softHyphen"]:
                 continue
-            elif child.tag.startswith("{%s}" % W) and (tag in RUN_SKIP or tag in GENERATED_TEXT):
-                continue  # reported by the feature scan where it matters
+            elif tag in RUN_KNOWN:
+                continue  # metadata, or reported by the feature scan
+            elif tag == "{%s}AlternateContent" % MC:
+                self.alternate(child, "in a run")
             else:
-                self.unknown[tag] = self.unknown.get(tag, 0) + 1
-
-
-def _local(elem: ET.Element) -> str:
-    tag = elem.tag if isinstance(elem.tag, str) else ""
-    return tag.rsplit("}", 1)[-1]
+                self.unrecognised(child, "in a run")
 
 
 def _excerpt(text: str, limit: int = 80) -> str:
@@ -607,9 +768,11 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
                 key = "sym"
             elif local == "altChunk":
                 key = "altchunk"
+            elif local == "subDoc":
+                key = "subdoc"
             elif local in GENERATED_TEXT:
                 key = "generated"
-            elif local in ("drawing", "pict", "object"):
+            elif local in ("drawing", "pict", "object", "contentPart"):
                 key = "image"
             elif local == "commentReference":
                 key = "comment"
@@ -640,6 +803,11 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
     if counts.get("sym"):
         error("Unsupported content", f"contains {counts['sym']} inserted symbol character(s) "
               "(Insert > Symbol) whose text cannot be extracted reliably.")
+    if counts.get("subdoc"):
+        error("Linked subdocument", f"contains {counts['subdoc']} linked subdocument(s) (a master document). "
+              "Their text is stored in separate files that were not checked, so this file cannot pass. "
+              "In Word open View > Outline, click Show Document and Expand Subdocuments, select all, "
+              "click Unlink, save a copy as a normal .docx, and check that copy.")
     if counts.get("altchunk"):
         error("Unsupported content", "contains an embedded document (altChunk) that is not checked.")
     if counts.get("math"):
@@ -662,6 +830,13 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
 
     extractor = _DocxExtractor(name, _StyleInfo(styles))
     extractor.blocks(body, "")
+    if extractor.unrecognized:
+        found = ", ".join(f"{name} {position}" + (f" ({count} times)" if count > 1 else "")
+                          + (", contains text" if has_text else "")
+                          for (name, position), (count, has_text) in sorted(extractor.unrecognized.items()))
+        uncovered(f"contains Word content that the checker does not recognise, so it was not compared: "
+                  f"{found}. This usually comes from another program or a newer Word feature. Save the "
+                  "file again from Word as a normal .docx; if this note remains, check that content by eye.")
     if extractor.symbol_fonts:
         uncovered(f"uses symbol font(s) ({', '.join(sorted(extractor.symbol_fonts))}) for some text. Text in "
                   "a symbol font is compared as the letters stored in the file, not as the symbols a reader sees.")
@@ -688,7 +863,7 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
     missed = [t.text for t in body.iter(_w("t"))
               if id(t) not in extractor.consumed and id(t) not in in_textboxes and normalize(t.text or "")]
     if missed:
-        unknown = sorted(extractor.unknown)
+        unknown = sorted({name for name, _ in extractor.unrecognized})
         error("Omitted text", f"{len(missed)} piece(s) of text are stored in parts of the document that "
               "version 1 does not read"
               f"{' (unrecognized Word elements: ' + ', '.join(unknown) + ')' if unknown else ''}. "

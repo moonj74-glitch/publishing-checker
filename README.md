@@ -186,9 +186,9 @@ has it the same number of times in the same places; an extra copy is reported as
 | Result | Meaning | Exit code |
 |---|---|---|
 | **PASS** | The supported text matches: all headings, the chapter order and every non-empty paragraph, after the documented normalization. No content outside the checked text was detected in the files. | 0 |
-| **PASS (LIMITED COVERAGE)** | The supported text matches, **but** the files also contain content that was not checked (pictures/drawings/objects, headers or footers with text, comments, symbol fonts). The report lists it under "Not covered by this PASS". | 0 |
+| **PASS (LIMITED COVERAGE)** | The supported text matches, **but** the files also contain content that was not checked (pictures/drawings/objects, headers or footers with typed text, comments, symbol fonts, or Word content the checker does not recognise). The report lists it under "Not covered by this PASS". | 0 |
 | **DIFFERENCES** | The check ran completely and found differences (listed with locations). | 1 |
-| **ERROR - CHECK INCOMPLETE** | Something could not be read or checked reliably (missing/unreadable file, bad manifest, unsupported Word feature such as native footnotes, ambiguous headings, an input that changed during the check, a report that could not be saved…). Never a pass. Any differences found are still listed. | 2 |
+| **ERROR - CHECK INCOMPLETE** | Something could not be read or checked reliably (missing/unreadable file, bad manifest, unsupported Word feature such as native footnotes or a linked subdocument, ambiguous headings, an input that changed during the check, a report that could not be saved…). Never a pass. Any differences found are still listed. | 2 |
 
 Locations: "paragraph N" counts non-blank paragraphs from the start of the file; `.txt` locations
 also give line numbers, and table text gives table/row/cell.
@@ -204,6 +204,11 @@ INPUTS CHECKED section, and the per-chapter overview says "text matches" instead
 *Changed in 1.3.1:* Word files whose only "unchecked" content was a page-number footer, a symbol
 font defined but not applied to any text, or a picture counted twice now give a plain `PASS`
 instead of `PASS (LIMITED COVERAGE)`, and pictures/text boxes are no longer counted twice.
+*Changed in 1.3.2:* a Word file with a **linked subdocument** (a master document) now gives
+`RESULT: ERROR` (exit 2) instead of `RESULT: PASS`, and Word content the checker does not recognise
+now gives `RESULT: PASS (LIMITED COVERAGE)` (still exit 0) instead of `RESULT: PASS`. Ordinary
+Word files keep their previous results. Exit status 0 means *either* kind of PASS; a caller that
+needs complete coverage must also require the last line to be exactly `RESULT: PASS`.
 
 ### What a PASS proves, and what it does not
 
@@ -213,10 +218,11 @@ the check** (their SHA-256 fingerprints are listed in the report's INPUTS CHECKE
 1. The manifest was valid (version, settings, unique headings, one file per chapter).
 2. The **supported text** of every listed source file, the front matter file (if any) and the
    manuscript was extracted without any detected loss. That means correct encoding and none of:
-   tracked changes, hidden text, text boxes, native footnotes/endnotes, equations, inserted
-   symbols, automatic numbering, generated page/date text, unreadable styles, or text stored
-   where the reader does not look. Content outside the supported coverage (below) is **not read**.
-   When it is detected, the result is PASS (LIMITED COVERAGE) and the content is listed.
+   tracked changes, hidden text, text boxes, native footnotes/endnotes, linked subdocuments,
+   equations, inserted symbols, automatic numbering, generated page/date text, unreadable styles,
+   or Word text stored where the reader does not look. Content outside the supported coverage
+   (below), including any element the reader does not recognise, is **not read**. When it is
+   detected, the result is PASS (LIMITED COVERAGE) and the content is listed by name.
 3. After the normalization in section 5 (so not necessarily byte-for-byte), the manuscript's
    sequence of non-empty paragraphs is exactly the approved front matter, then each chapter's
    exact heading followed by its approved paragraphs, in manifest order. Nothing is missing,
@@ -252,11 +258,11 @@ any other paragraph.
   hyperlinks, content controls, field results, tabs/line breaks (as spaces), non-breaking hyphens
   (as `-`). **Tables** are included in reading order, row by row and cell by cell, and a NOTE says so.
 - **ERROR (cannot pass)** in a `.docx`: tracked changes (accept or reject them first), hidden text,
-  text boxes/shapes with text, native footnotes/endnotes, equations, Insert-Symbol characters, automatic
-  list/heading numbering, embedded documents, automatic page/date text, and any other text stored
-  where the reader does not look. Hidden text and numbering are detected whether they are applied
-  directly or come from styles: document defaults, the default paragraph/character style, inherited
-  (`basedOn`) styles and table styles. The styles are found through the document's own
+  text boxes/shapes with text, native footnotes/endnotes, linked subdocuments (master documents),
+  equations, Insert-Symbol characters, automatic list/heading numbering, embedded documents,
+  automatic page/date text, and any other Word text stored where the reader does not look. Hidden
+  text and numbering are detected whether they are applied directly or come from styles: document
+  defaults, the default paragraph/character style, inherited (`basedOn`) styles and table styles. The styles are found through the document's own
   relationships; a styles part that is missing or unreadable is an ERROR. This check is deliberately
   cautious, so a style that switches hidden text on and then off again is still reported.
 - **Not checked** (the result becomes PASS (LIMITED COVERAGE) and lists it under "Not covered by this PASS"):
@@ -267,6 +273,14 @@ any other paragraph.
   symbol-font style that no text uses is not reported). Informational notes also mark tables
   (text compared, layout not) and fields (compared as last saved). Word keeps a compatibility copy
   of some pictures and text boxes; each is counted once.
+- **Unrecognised content is named, never ignored.** Every element of a Word file's main text is
+  either read, skipped because it is known to hold no text (formatting, bookmarks, spelling marks,
+  field codes, editing-permission markers and similar, each listed with its reason in
+  `publishing_checker/readers.py`), or reported by name with its position, for example
+  `{urn:example}note in a paragraph, contains text`. Such content gives PASS (LIMITED COVERAGE).
+  Elements from other XML namespaces are never mistaken for Word paragraphs, runs or text, even
+  when they have the same names. Word text stored inside unrecognised content is still an ERROR
+  ("Omitted text").
 - Not supported: `.doc`, `.rtf`, `.odt`, `.pdf`, `.epub`, "Strict Open XML" `.docx`.
 
 ## 8. Saving reports safely
@@ -300,7 +314,9 @@ front matter, TXT vs DOCX and DOCX vs DOCX, each unsupported DOCX feature, inval
 files, report-saving safety, exit codes, the example folder, the chapter overview, contents pages,
 speed on fully edited chapters, manifest path hints, the window's logic (with a stand-in for
 Tkinter), paragraph pairing against exhaustive and unbanded reference solutions, input files
-changed during or after a check, the qualified PASS wording, and an audit of every route to PASS.
+changed during or after a check, the qualified PASS wording, an audit of every route to PASS, and
+Word content the reader does not recognise (linked subdocuments, unknown and foreign-namespace
+elements at every position, including tables and content controls).
 `python tools/make_example.py` regenerates the example `.docx` files.
 
 **Real-window test.** `py -3 -B tools\gui_selftest.py` (Windows) or `python3 -B tools/gui_selftest.py`
@@ -315,10 +331,10 @@ answers itself).
 `python -B tools/benchmark.py` times the check on artificial books in a temporary folder and verifies
 each result. Measured on Linux (shared cloud machine, 4 CPUs, Python 3.11), with times varying
 between runs as the machine's load changed: a clean 120,000-word book (40 chapters, `.docx` sources
-and manuscript) checked in 0.1-0.25 s; with every paragraph edited, 0.6-1.1 s, with all 1,200 changes
-correctly identified. Versions 1.3.0 and 1.3.1 measured back to back took the same time. A
-300,000-word book with about ten edits in every paragraph took about 12 s (version 1.3.0; the
-window stays responsive meanwhile). Times on other computers will differ.
+and manuscript) checked in 0.1-0.25 s; with every paragraph edited, 0.55-1.1 s, with all 1,200
+changes correctly identified. Versions 1.3.0 and 1.3.1, and later 1.3.1 and 1.3.2, measured back to
+back took the same time. A 300,000-word book with about ten edits in every paragraph took about
+12 s (version 1.3.0; the window stays responsive meanwhile). Times on other computers will differ.
 
 ### Verified on Windows
 
@@ -335,19 +351,25 @@ September 27, 2026, on Windows with Python 3.14.7 / Tk 9.0:
 The expanded 110-test suite was also verified on Windows: 108 passed and the same 2 expected tests
 were skipped.
 
-These Windows results are for version 1.0.0. Versions 1.1.0 to 1.3.1 have **not yet been verified
+These Windows results are for version 1.0.0. Versions 1.1.0 to 1.3.2 have **not yet been verified
 on Windows**. That covers the launchers, the real window with its background check, the native file
 dialogs, and Windows paths.
 
-For version 1.3.1 the real window was tested on **Linux** (Python 3.12.3, Tk 8.6.14, virtual
-display) with `tools/gui_selftest.py`: all 9 items passed, and the longest pause of the window
-during a 3-second check was about 25 ms. This is evidence for the window logic, not for Windows.
+For version 1.3.2 the real window was tested on **Linux** with `tools/gui_selftest.py` on a virtual
+display, with both Tk generations: Python 3.12.3 with Tk 8.6.14, and Python 3.14.8 with Tk 9.0.4
+(the Tk generation of current Windows Python installers). All 9 items passed on both, and the
+longest pause of the window during a 3-second check was about 25-30 ms. This is evidence for the
+window logic, not for Windows.
+
+A click-by-click Windows checklist (launchers, tests, native dialogs, clipboard, saving, changed
+files, closing mid-check, Unicode and long paths, cloud-storage files) is in `WINDOWS-CHECKLIST.md`.
 
 **To verify on Windows** (about five minutes), in the extracted folder:
 
 1. Double-click `Run Example Check.bat`: expect PASS (exit 0), then DIFFERENCES with 4 findings.
 2. In Command Prompt: `py -3 -B -m unittest discover -s tests -t .` (or `python` instead of
-   `py -3`): expect OK, with skips only for symbolic links and the missing-Tkinter test.
+   `py -3`): expect OK, with skips only for the missing-Tkinter test, the Unix file-permission
+   test and (without Developer Mode) symbolic links.
 3. `py -3 -B tools\gui_selftest.py`: expect "9 passed, 0 failed".
 4. Double-click `Start Publishing Checker.bat`. Check the example: Browse to `example\manifest.json`
    and `example\assembled_clean.docx`, click Run check, select some report text and press Ctrl+C
@@ -391,4 +413,6 @@ during a 3-second check was about 25 ms. This is evidence for the window logic, 
 | `tools/make_example.py` | Regenerates the example `.docx` files. |
 | `tools/benchmark.py` | Times the check on artificial books (temporary folder only) and verifies the results. |
 | `tools/gui_selftest.py` | Drives the real window automatically (temporary folder only) and prints PASS/FAIL per item. |
+| `WINDOWS-CHECKLIST.md` | Click-by-click Windows verification steps for a release candidate. |
+| `CLAUDE.md` | Project status, scope, commands and evidence for maintainers (and AI assistants). |
 | `Start Publishing Checker.bat`, `Run Example Check.bat` | Double-click launchers for Windows. |
