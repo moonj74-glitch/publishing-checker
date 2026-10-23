@@ -276,7 +276,7 @@ By default nothing is written: the report is only shown. A report is saved only 
 
 - it must be a `.txt` file;
 - an existing file is never replaced unless you explicitly allow it (`--overwrite-report`, or
-  confirming the replace question in the save dialog). A replacement is written to a temporary
+  confirming the application's replacement question after Save As). A replacement is written to a temporary
   file first and then swapped in, so a failed save (disk full, drive removed) leaves the old
   report intact; a failed new save leaves no partial file;
 - the manifest, the approved sources and the manuscript can **never** be replaced, even with
@@ -399,6 +399,7 @@ during a 3-second check was about 25 ms. This is evidence for the window logic, 
 Report values display control and directional-formatting characters as visible
 Unicode escapes. This applies to the console, window report and saved report;
 comparison still uses the original normalized text, never the escaped display.
+GUI error, success and confirmation messages apply the same display protection.
 
 Inputs must be regular files. The reader checks size before allocation and also
 bounds bytes actually read, including files that grow during the read. Limits:
@@ -414,6 +415,14 @@ and depth 64. Individual parts are capped at 12 MiB (styles.xml: 2 MiB;
 relationships: 256 KiB). DTD/entity declarations are rejected. Parsed parts and
 relationship lists are cached; repeated header/footer targets are inspected once.
 Oversized headers/styles cannot silently become a limited-coverage PASS.
+Word style properties are parsed once into compact records, and inherited values
+are cached by the effective style. Each style is limited to 4,096 XML elements.
+
+The reader requires one exact supported internal Word main-part relationship,
+the matching content type, and a single correctly named document/body root.
+Nested, duplicate, spoofed and ambiguous relationships fail closed. Linked
+subdocuments and content parts produce ERROR; graphical header/footer content
+produces LIMITED COVERAGE even without literal text.
 
 Detailed comparison shares a finite work budget and a 15-second diagnostic
 deadline, with a preflight bound on each sequence comparison and paragraph token
@@ -430,10 +439,19 @@ Windows network/device paths are not supported for saving. If safe handles canno
 be established, saving fails without an unsafe fallback. If a folder is renamed
 concurrently, operations remain in the originally opened directory. Use a stable
 folder to ensure that the returned path still names the report afterwards.
+GUI replacement consent is explicit and bound to the observed target identity,
+size and modification time; a changed target is rejected before replacement.
+Windows overwrite checks owner, group, DACL and integrity label before writing
+and again before replacement. File-specific permissions that a new file would
+not preserve, and EFS-encrypted targets, are refused: use a new report name.
+POSIX overwrite preserves owner/group/mode and refuses extended metadata it
+cannot preserve. Source files reached through links cannot be save targets.
 
-Verification for this security revision: Python 3.14.7 on Windows, 230 tests run,
-227 passed and 3 platform skips (POSIX permissions, unavailable symlink creation,
+Verification for this security revision: Python 3.14.7 on Windows, 246 tests run,
+243 passed and 3 platform skips (POSIX permissions, unavailable symlink creation,
 and the missing-Tkinter case). The suite includes actual Windows parent-directory
-substitution and junction rejection. GUI wiring uses stand-ins; this is not a
+substitution, junction rejection, and a real restrictive DACL on a synthetic
+file. Encryption refusal uses a simulated encrypted-file flag. GUI wiring uses
+stand-ins; this is not a
 claim of visual testing or native Save As dialog testing. POSIX handle operations
 have dedicated tests but were not executed on this Windows host.

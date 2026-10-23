@@ -108,7 +108,9 @@ class WindowsDirectory:
             info = self.info(handle)
             return SimpleNamespace(st_mode=stat.S_IFDIR if info.attrs & 0x10 else stat.S_IFREG,
                                    st_file_attributes=info.attrs, st_dev=info.volume,
-                                   st_ino=(info.index_high << 32) | info.index_low)
+                                   st_ino=(info.index_high << 32) | info.index_low,
+                                   st_size=(info.size_high << 32) | info.size_low,
+                                   st_mtime_ns=((info.written.dwHighDateTime << 32) | info.written.dwLowDateTime) * 100)
         finally:
             self.close(handle)
 
@@ -133,6 +135,7 @@ class WindowsDirectory:
 
     def replace(self, source, target):
         self.validate(source); self.validate(target)
+        self.check_security(source, target)
         handle = self.open(self.handle, source, 0x10080)
         raw = target.encode('utf-16-le')
         class Rename(c.Structure):
@@ -147,3 +150,43 @@ class WindowsDirectory:
                 raise c.WinError(self.error_code(code))
         finally:
             self.close(handle)
+
+    def security(self, handle):
+        """Owner, group, DACL and integrity label; no privilege changes."""
+        adv = c.WinDLL('advapi32', use_last_error=True)
+        get = adv.GetSecurityInfo
+        get.argtypes = [w.HANDLE, c.c_int, w.DWORD] + [w.LPVOID] * 5
+        get.restype = w.DWORD
+        stringify = adv.ConvertSecurityDescriptorToStringSecurityDescriptorW
+        stringify.argtypes = [w.LPVOID, w.DWORD, w.DWORD, w.LPVOID, w.LPVOID]
+        stringify.restype = w.BOOL
+        free = self.kernel.LocalFree
+        free.argtypes, free.restype = [w.LPVOID], w.LPVOID
+        descriptor, text = w.LPVOID(), w.LPWSTR()
+        code = get(handle, 1, 0x17, None, None, None, None, c.byref(descriptor))
+        if code:
+            raise c.WinError(code)
+        try:
+            if not stringify(descriptor, 1, 0x17, c.byref(text), None):
+                raise c.WinError(c.get_last_error())
+            try:
+                return text.value
+            finally:
+                free(c.cast(text, w.LPVOID))
+        finally:
+            free(descriptor)
+
+    def check_security(self, source, target):
+        """Fail before writing if a new object would lose existing protections."""
+        first = self.open(self.handle, source, 0x20080)
+        try:
+            second = self.open(self.handle, target, 0x20080)
+            try:
+                if self.info(second).attrs & 0x4000:
+                    raise OSError('Replacing an encrypted report is unsupported; choose a new name.')
+                if self.security(first) != self.security(second):
+                    raise OSError('Replacing this report would change its security permissions; choose a new name.')
+            finally:
+                self.close(second)
+        finally:
+            self.close(first)

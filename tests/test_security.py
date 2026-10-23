@@ -172,7 +172,7 @@ class DocxSecurity(BookTestCase):
         self.rejected(p)
 
     def test_header_parse_limits_cannot_become_limited_pass(self):
-        rel = DOC_RELS.replace('</Relationships>', '<Relationship Id="h" Type="x/relationships/header" Target="header.xml"/></Relationships>')
+        rel = DOC_RELS.replace('</Relationships>', '<Relationship Id="h" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header.xml"/></Relationships>')
         xml = f'<!DOCTYPE x [<!ENTITY e "hidden">]><w:hdr xmlns:w="{W_NS}"><w:p>&e;</w:p></w:hdr>'
         p = self.doc(doc_rels=rel, extra_parts={'word/header.xml': xml})
         self.rejected(p)
@@ -183,7 +183,7 @@ class DocxSecurity(BookTestCase):
             self.rejected(p)
 
     def test_duplicate_header_targets_are_inspected_once(self):
-        rels = ''.join(f'<Relationship Id="h{i}" Type="x/relationships/header" Target="header.xml"/>' for i in range(20))
+        rels = ''.join(f'<Relationship Id="h{i}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/header" Target="header.xml"/>' for i in range(20))
         p = self.doc(doc_rels=DOC_RELS.replace('</Relationships>', rels + '</Relationships>'),
                      extra_parts={'word/header.xml': f'<w:hdr xmlns:w="{W_NS}"><w:p><w:r><w:t>Heading</w:t></w:r></w:p></w:hdr>'})
         with mock.patch.object(readers, '_literal_text', wraps=readers._literal_text) as count:

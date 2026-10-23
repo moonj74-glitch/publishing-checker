@@ -19,7 +19,8 @@ import threading
 from . import __version__
 from .check import DIFFERENCES, INCOMPLETE, PASS, PASS_LIMITED, changed_inputs, run_check
 from .report import render
-from .saving import ReportSaveError, save_report
+from .saving import ReportSaveError, save_report, target_snapshot
+from .presentation import safe_text
 
 STATUS_COLORS = {PASS: "#1b6e20", PASS_LIMITED: "#7a5a00", DIFFERENCES: "#a35200", INCOMPLETE: "#b00020"}
 STATUS_TEXT = {
@@ -188,7 +189,7 @@ class CheckerWindow:
         self.run_button.configure(state="normal")
         self.root.config(cursor="")
         if error is not None:  # never show a stale or partial report as a result
-            self.show(f"ERROR - the check stopped unexpectedly: {error!r}\nThis is NOT a pass.")
+            self.show(f"ERROR - the check stopped unexpectedly: {safe_text(repr(error))}\nThis is NOT a pass.")
             self.set_status(STATUS_TEXT[INCOMPLETE], "#b00020")
             return
         self.show(text)
@@ -223,7 +224,7 @@ class CheckerWindow:
                 self.mark_stale(STALE)
                 self.messagebox.showerror("Report not saved",
                                           "These files changed after they were checked:\n"
-                                          + "\n".join(rec.display for rec in changed)
+                                          + "\n".join(safe_text(rec.display) for rec in changed)
                                           + "\n\nRun the check again, then save.")
             return not changed
 
@@ -234,17 +235,25 @@ class CheckerWindow:
                                                  initialdir=os.path.dirname(result.manuscript_path),
                                                  initialfile=f"{stem} - check report.txt",
                                                  filetypes=[("Text file", "*.txt")])
-        if not path or not still_current():   # cancelled, or files changed while the dialog was open
+        if not path:
             return
-        # The save dialog has already asked the user to confirm replacing an
-        # existing file; input files are still refused by save_report.
         try:
+            observed = target_snapshot(path)
+            if not still_current():
+                return
+            if observed is not None:
+                if not self.messagebox.askyesno("Replace existing report?",
+                        "Replace the existing file at:\n" + safe_text(path) + "\n\nThis cannot be undone."):
+                    return
+                if not still_current():
+                    return
             written = save_report(self.text, path, result.protected_paths(),
-                                  overwrite=os.path.exists(path), inputs_known=result.inputs_known)
+                                  overwrite=observed is not None, inputs_known=result.inputs_known,
+                                  expected_target=observed)
         except ReportSaveError as exc:
-            self.messagebox.showerror("Report not saved", str(exc))
+            self.messagebox.showerror("Report not saved", safe_text(str(exc)))
             return
-        self.messagebox.showinfo("Report saved", f"Report saved to:\n{written}")
+        self.messagebox.showinfo("Report saved", f"Report saved to:\n{safe_text(written)}")
 
     def close(self) -> None:
         """Close at any time. A check still running is abandoned: it only reads

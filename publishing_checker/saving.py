@@ -12,6 +12,24 @@ class ReportSaveError(Exception):
     pass
 
 
+def _identity(directory, info):
+    return (directory.identity, info.st_dev, info.st_ino,
+            getattr(info, 'st_size', 0), getattr(info, 'st_mtime_ns', 0))
+
+
+def target_snapshot(path):
+    """Observe an existing report for a separate, explicit replacement decision."""
+    try:
+        parent, leaf = os.path.split(os.path.abspath(path))
+        with PinnedDirectory(parent) as directory:
+            try:
+                return _identity(directory, directory.stat(leaf))
+            except FileNotFoundError:
+                return None
+    except OSError as exc:
+        raise ReportSaveError(f"Could not safely inspect the report target: {exc}") from exc
+
+
 def _write(fd, data):
     with os.fdopen(fd, "wb") as fh:
         fh.write(data)
@@ -20,7 +38,7 @@ def _write(fd, data):
 
 
 def save_report(text: str, path: str, protected_paths: list[str], *,
-                overwrite: bool = False, inputs_known: bool = True) -> str:
+                overwrite: bool = False, inputs_known: bool = True, expected_target=None) -> str:
     if not path or not path.strip():
         raise ReportSaveError("No report file name was given.")
     try:
@@ -39,6 +57,9 @@ def save_report(text: str, path: str, protected_paths: list[str], *,
                 existing = directory.stat(leaf)
             except FileNotFoundError:
                 existing = None
+            observed = _identity(directory, existing) if existing else None
+            if expected_target is not None and observed != expected_target:
+                raise ReportSaveError("The report target changed after replacement was confirmed.")
             if existing is not None:
                 if not stat.S_ISREG(existing.st_mode) or getattr(existing, "st_file_attributes", 0) & 0x400:
                     raise ReportSaveError("Refusing to replace a link or non-regular file.")
@@ -72,11 +93,13 @@ def save_report(text: str, path: str, protected_paths: list[str], *,
             name = ".publishing-check-" + secrets.token_hex(16) + ".tmp" if existing else leaf
             fd = directory.open_new(name)
             try:
-                if existing and os.name == "posix":
-                    os.fchmod(fd, existing.st_mode & 0o777)
+                if existing:
+                    directory.prepare_replace(name, leaf, fd, existing)
                 _write(fd, data)
                 fd = None
                 if existing:
+                    if _identity(directory, directory.stat(leaf)) != observed:
+                        raise ReportSaveError("The report target changed while saving; it was left untouched.")
                     directory.replace(name, leaf)
             except BaseException:
                 if fd is not None:

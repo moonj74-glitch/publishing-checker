@@ -76,7 +76,26 @@ class PinnedDirectory:
     def replace(self, source, target):
         if os.name == "nt":
             return self.win.replace(source, target)
+        self._posix_metadata(target)
         os.replace(self.name(source), self.name(target), src_dir_fd=self.fd, dst_dir_fd=self.fd)
+
+    def _posix_metadata(self, leaf):
+        fd = os.open(self.name(leaf), os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.fd)
+        try:
+            if not hasattr(os, 'listxattr') or os.listxattr(fd):
+                raise OSError('Replacing a report with extended security metadata is unsupported.')
+            return os.fstat(fd)
+        finally:
+            os.close(fd)
+
+    def prepare_replace(self, source, target, fd, existing):
+        if os.name == 'nt':
+            return self.win.check_security(source, target)
+        current = self._posix_metadata(target)
+        if not os.path.samestat(current, existing):
+            raise OSError('Report target changed before replacement.')
+        os.fchown(fd, current.st_uid, current.st_gid)
+        os.fchmod(fd, current.st_mode & 0o777)
 
 
 def validate_name(name):
