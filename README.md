@@ -431,8 +431,8 @@ be established, saving fails without an unsafe fallback. If a folder is renamed
 concurrently, operations remain in the originally opened directory. Use a stable
 folder to ensure that the returned path still names the report afterwards.
 
-Verification for this security revision: Python 3.14.7 on Windows, 229 tests run,
-226 passed and 3 platform skips (POSIX permissions, unavailable symlink creation,
+Verification for this security revision: Python 3.14.7 on Windows, 230 tests run,
+227 passed and 3 platform skips (POSIX permissions, unavailable symlink creation,
 and the missing-Tkinter case). The suite includes actual Windows parent-directory
 substitution and junction rejection. GUI wiring uses stand-ins; this is not a
 claim of visual testing or native Save As dialog testing. POSIX handle operations

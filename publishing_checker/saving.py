@@ -64,6 +64,8 @@ def save_report(text: str, path: str, protected_paths: list[str], *,
                     inp = pinned.stat(pname)
                 except FileNotFoundError:
                     continue
+                if not stat.S_ISREG(inp.st_mode) or getattr(inp, "st_file_attributes", 0) & 0x400:
+                    raise ReportSaveError("Cannot safely protect an input reached through a link or non-regular file.")
                 if existing and os.path.samestat(existing, inp):
                     raise ReportSaveError("Refusing to replace a hard link to an input file.")
             data = text.replace("\n", os.linesep).encode("utf-8")

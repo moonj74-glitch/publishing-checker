@@ -286,3 +286,19 @@ class SaveRaceSecurity(BookTestCase):
             with self.assertRaises(ReportSaveError):
                 save_report('bad', self.path('report.txt'), [])
         self.assertFalse(os.path.exists(self.path('report.txt')))
+
+    def test_protected_input_link_cannot_hide_the_target(self):
+        # Exercise the POSIX lstat branch deterministically on Windows as well:
+        # a protected symlink is not the same inode as the file it points at.
+        import stat
+        from types import SimpleNamespace
+        target = self.write_text('report.txt', 'precious input')
+        original = PinnedDirectory.stat
+        def linked(directory, leaf):
+            if leaf == 'approved.txt':
+                return SimpleNamespace(st_mode=stat.S_IFLNK, st_dev=999, st_ino=999)
+            return original(directory, leaf)
+        with mock.patch.object(PinnedDirectory, 'stat', linked):
+            with self.assertRaises(ReportSaveError):
+                save_report('bad', target, [self.path('approved.txt')], overwrite=True)
+        self.assertEqual(Path(target).read_text(encoding='utf-8'), 'precious input')
