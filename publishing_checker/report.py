@@ -5,6 +5,7 @@ from __future__ import annotations
 import textwrap
 
 from . import __version__
+from .presentation import safe_text
 from .check import DIFFERENCES, INCOMPLETE, PASS, PASS_LIMITED, CheckResult
 from .findings import DIFFERENCE, ERROR, NOTE
 from .readers import NOT_CHECKED
@@ -32,7 +33,7 @@ WIDTH = 78
 
 
 def _wrap(text: str, indent: str = "    ") -> list[str]:
-    return textwrap.wrap(text, WIDTH, initial_indent=indent, subsequent_indent=indent,
+    return textwrap.wrap(safe_text(text), WIDTH, initial_indent=indent, subsequent_indent=indent,
                          break_long_words=True, break_on_hyphens=False) or [indent]
 
 
@@ -78,15 +79,15 @@ def render(result: CheckResult) -> str:
     out.append("=" * WIDTH)
     out.append(f"RESULT: {HEADLINES[status]}")
     out.append("")
-    out.append(f"Manifest:            {result.manifest_path}")
-    out.append(f"Assembled manuscript: {result.manuscript_path}")
+    out.append(f"Manifest:            {safe_text(result.manifest_path)}")
+    out.append(f"Assembled manuscript: {safe_text(result.manuscript_path)}")
     if result.manifest and result.manifest.title:
-        out.append(f"Title:               {result.manifest.title}")
+        out.append(f"Title:               {safe_text(result.manifest.title)}")
     if result.sources:
         out.append("Approved sources (in manifest order):")
         for n, label, src, protected in result.sources:
             mark = "  [PROTECTED]" if protected else ""
-            out.append(f"  {_num(n)} {label}  <-  {src}{mark}")
+            out.append(f"  {_num(n)} {safe_text(label)}  <-  {safe_text(src)}{mark}")
 
     errors = [f for f in result.findings if f.severity == ERROR]
     diffs = [f for f in result.findings if f.severity == DIFFERENCE]
@@ -126,7 +127,7 @@ def render(result: CheckResult) -> str:
                      "this report, and saving a report is refused if an input changed after the check.", "  ")
         for rec in result.inputs:
             out += _wrap(f"{rec.role}: {rec.display} ({rec.size:,} bytes)", "  ")
-            out.append(f"    SHA-256 {rec.sha256}")
+            out.append(f"    SHA-256 {safe_text(rec.sha256)}")
     if result.detailed:
         out += _overview(result, errors, diffs)
 
@@ -141,7 +142,7 @@ def render(result: CheckResult) -> str:
         for f in group:
             counter[f.severity] += 1
             tag = "PROTECTED CHAPTER - " if f.protected and f.severity != NOTE else ""
-            out.append(f"[{prefix[f.severity]}{counter[f.severity]}] {tag}{f.kind}")
+            out.append(f"[{prefix[f.severity]}{counter[f.severity]}] {tag}{safe_text(f.kind)}")
             if f.chapter:
                 out += _wrap(f"Chapter: {f.chapter}")
             out += _wrap(f.message)

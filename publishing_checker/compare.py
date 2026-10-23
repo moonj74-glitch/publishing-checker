@@ -10,7 +10,8 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass
-from difflib import SequenceMatcher
+from .work_budget import (bounded, charge, matcher, DetailLimit,
+                          MAX_FEATURE_CHARS, MAX_TOKENS)
 
 from .findings import DIFFERENCE, ERROR, NOTE, Finding, Paragraph
 
@@ -78,13 +79,19 @@ def _changed(e: str, a: str) -> str:
     return text
 
 
+@bounded
 def describe_changes(expected: str, actual: str) -> list[str]:
     """List the changes between two paragraphs, e.g. 'Changed "said" to "whispered"'.
 
     Words, single punctuation marks and spaces are compared as separate
     tokens, so a punctuation-only change is named precisely.
     """
+    if max(len(expected), len(actual)) > MAX_FEATURE_CHARS:
+        raise DetailLimit("Paragraph is too large for detailed token comparison.")
+    charge(len(expected) + len(actual))
     et, at = list(_TOKEN.finditer(expected)), list(_TOKEN.finditer(actual))
+    if max(len(et), len(at)) > MAX_TOKENS:
+        raise DetailLimit("Paragraph token limit reached.")
     ek, ak = [m.group() for m in et], [m.group() for m in at]
     # Match the unchanged start and end first (linear); only the middle needs
     # the slower sequence comparison. A typical copy-edit touches a few words.
@@ -95,8 +102,7 @@ def describe_changes(expected: str, actual: str) -> list[str]:
     while s < min(len(ek), len(ak)) - p and ek[-1 - s] == ak[-1 - s]:
         s += 1
     changes = []
-    for tag, i1, i2, j1, j2 in SequenceMatcher(None, ek[p:len(ek) - s], ak[p:len(ak) - s],
-                                               autojunk=False).get_opcodes():
+    for tag, i1, i2, j1, j2 in matcher(ek[p:len(ek) - s], ak[p:len(ak) - s]).get_opcodes():
         if tag == "equal":
             continue
         i1, i2, j1, j2 = i1 + p, i2 + p, j1 + p, j2 + p
@@ -162,7 +168,12 @@ def pinpoint(expected: str, actual: str, changes: list[str] | None = None) -> tu
 
 def _features(text: str) -> frozenset:
     """Words, punctuation marks and adjacent pairs of them (case-folded)."""
+    if len(text) > MAX_FEATURE_CHARS:
+        raise DetailLimit("Paragraph is too large for similarity analysis.")
+    charge(len(text))
     tokens = [m.group().casefold() for m in _TOKEN.finditer(text) if not m.group().isspace()]
+    if len(tokens) > MAX_TOKENS:
+        raise DetailLimit("Paragraph token limit reached.")
     return frozenset(tokens) | frozenset(zip(tokens, tokens[1:]))
 
 
@@ -204,6 +215,7 @@ def _band(n: int, m: int) -> list[tuple[int, int]]:
     return rows
 
 
+@bounded
 def _align_block(exp: list[Paragraph], act: list[Paragraph]):
     """Pair up the paragraphs of a replaced block for display.
 
@@ -241,6 +253,7 @@ def _align_block(exp: list[Paragraph], act: list[Paragraph]):
         lo, hi = band[i]
         prev = score[i - 1] if i else None
         row, how = score[i], move[i]
+        charge(hi - lo + 1)
         for k in range(lo, hi + 1):
             if i == 0 and k == 0:
                 row[k], how[k] = 0.0, ""
@@ -249,6 +262,7 @@ def _align_block(exp: list[Paragraph], act: list[Paragraph]):
             if i and k:
                 diag = prev.get(k - 1, neg)
                 if diag > neg and fe[i - 1] and fa[k - 1]:
+                    charge(len(fe[i - 1]) + len(fa[k - 1]))
                     w = 2 * len(fe[i - 1] & fa[k - 1]) / (len(fe[i - 1]) + len(fa[k - 1]))
                     if w >= PAIR_THRESHOLD:
                         best, step = diag + w, "pair"
@@ -309,7 +323,18 @@ class Comparer:
                                      chapter_numbers=[unit.number] if unit else [], **kw))
 
     # ------------------------------------------------------------------ run
+    @bounded
     def run(self) -> list[Finding]:
+        try:
+            return self._run()
+        except DetailLimit as exc:
+            # Discard partial diagnostics. The independent, linear exact check
+            # still decides whether any text differs; never accept approximate matches.
+            return whole_text_check(self.units, self.actual, self.name) + [
+                Finding(NOTE, "Comparison detail limit", str(exc) +
+                        " Exact whole-text comparison was used; detailed chapter diagnostics were omitted.")]
+
+    def _run(self) -> list[Finding]:
         by_heading = {u.heading: u for u in self.chapters}
         boundaries = [i for i in range(self.search_from, len(self.actual)) if self.actual[i].text in by_heading]
         preamble_end = boundaries[0] if boundaries else len(self.actual)
@@ -329,8 +354,11 @@ class Comparer:
                 self._missing_chapter(u)
                 continue
             exp_texts = [p.text for p in u.body]
-            best = max(occ, key=lambda s: (SequenceMatcher(
-                None, exp_texts, [p.text for p in self.actual[s[1]:s[2]]], autojunk=False).ratio(), -s[0]))
+            def rank(section):
+                texts = [p.text for p in self.actual[section[1]:section[2]]]
+                charge(sum(len(t) for t in texts) + sum(len(t) for t in exp_texts))
+                return (1.0 if texts == exp_texts else matcher(exp_texts, texts).ratio(), -section[0])
+            best = occ[0] if len(occ) == 1 else max(occ, key=rank)
             for extra in occ:
                 if extra is not best:
                     self._extra_section(u, extra, len(occ))
@@ -456,7 +484,16 @@ class Comparer:
     def _diff(self, u: Unit, act: list[Paragraph], heading_para: Paragraph | None = None,
               anchor_end: str = "") -> None:
         exp = u.body
-        sm = SequenceMatcher(None, [p.text for p in exp], [p.text for p in act], autojunk=False)
+        if [p.text for p in exp] == [p.text for p in act]:
+            return
+        # Trim equal ends before bounded diagnostic matching.
+        p, tail = 0, 0
+        while p < min(len(exp), len(act)) and exp[p].text == act[p].text:
+            p += 1
+        while tail < min(len(exp), len(act)) - p and exp[-1-tail].text == act[-1-tail].text:
+            tail += 1
+        exp, act = exp[p:len(exp)-tail], act[p:len(act)-tail]
+        sm = matcher([p.text for p in exp], [p.text for p in act])
         events: list[tuple] = []
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag == "equal":
@@ -540,7 +577,7 @@ def whole_text_check(units: list[Unit], actual: list[Paragraph], name: str) -> l
     if [p.text for p in expected] == [p.text for p in actual]:
         return [Finding(NOTE, "Whole-text comparison",
                         "The complete manuscript text is identical to the approved text in order, "
-                        "but the chapter analysis could not be completed (see errors).")]
+                        "with detailed chapter analysis unavailable.")]
     k = 0
     while k < min(len(expected), len(actual)) and expected[k].text == actual[k].text:
         k += 1
@@ -548,7 +585,7 @@ def whole_text_check(units: list[Unit], actual: list[Paragraph], name: str) -> l
     act_p = actual[k] if k < len(actual) else None
     return [Finding(DIFFERENCE, "Whole-text difference",
                     "The manuscript text differs from the approved text. Detailed chapter analysis "
-                    "is unavailable (see errors); the first difference is shown.",
+                    "is unavailable; the first difference is shown.",
                     manuscript=f"{name}, {act_p.location}" if act_p else f"{name}, end of file",
                     expected=excerpt(exp_p.text) if exp_p else "(end of approved text)",
                     actual=excerpt(act_p.text) if act_p else "(end of manuscript)")]

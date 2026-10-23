@@ -1,90 +1,92 @@
-"""Save a report only when explicitly asked, never over an input file."""
+"""Explicit report saves through pinned directories, never over an input."""
 
-from __future__ import annotations
-
+from contextlib import ExitStack
 import os
-import tempfile
+import secrets
+import stat
+
+from .safe_directory import PinnedDirectory, validate_name
 
 
 class ReportSaveError(Exception):
     pass
 
 
-def _same(a: str, b: str) -> bool:
-    if os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b)):
-        return True
-    try:
-        return os.path.samefile(a, b)
-    except OSError:
-        return False
+def _write(fd, data):
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
 
 
 def save_report(text: str, path: str, protected_paths: list[str], *,
                 overwrite: bool = False, inputs_known: bool = True) -> str:
-    """Write the report to `path` and return the absolute path written.
-
-    Rules: the file must end in .txt; it may never be one of the input files
-    (manifest, approved sources, manuscript); an existing file is replaced only
-    when `overwrite` is True and every input file is known.
-    """
     if not path or not path.strip():
         raise ReportSaveError("No report file name was given.")
+    try:
+        validate_name(os.path.basename(path))
+    except OSError as exc:
+        raise ReportSaveError(str(exc)) from exc
     target = os.path.abspath(path)
-    if os.path.splitext(target)[1].lower() != ".txt":
-        raise ReportSaveError(f"The report must be saved as a .txt file: {target}")
-    for p in protected_paths:
-        if p and _same(target, p):
-            raise ReportSaveError(f"Refusing to save the report over an input file: {target}")
-    parent = os.path.dirname(target)
-    if not os.path.isdir(parent):
-        raise ReportSaveError(f"The folder does not exist: {parent}")
-    if os.path.lexists(target):
-        if os.path.isdir(target):
-            raise ReportSaveError(f"That name is a folder: {target}")
-        if not overwrite:
-            raise ReportSaveError(f"A file with that name already exists and was left untouched: {target}. "
-                                  "Choose another name (or explicitly allow replacing it).")
-        if not inputs_known:
-            raise ReportSaveError("Cannot replace an existing file because the manifest could not be read, "
-                                  "so the approved source files are unknown. Choose a new file name.")
-        if os.path.islink(target):
-            raise ReportSaveError(f"Refusing to replace a link: {target}")
-    data = text.replace("\n", os.linesep)
-    if overwrite and os.path.exists(target):
-        # Replace atomically: write a temporary file next to it, then swap it in,
-        # so a failed save (disk full, drive removed) never leaves a half-written report.
-        temp = None
-        try:
-            fd, temp = tempfile.mkstemp(prefix=".publishing-check-", suffix=".tmp", dir=parent)
-            with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
-                fh.write(data)
-            try:   # keep the replaced file's permissions (mkstemp creates owner-only files)
-                os.chmod(temp, os.stat(target).st_mode & 0o7777)
-            except OSError:
-                pass
-            os.replace(temp, target)
-        except OSError as exc:
-            if temp:
-                _remove_quietly(temp)
-            raise ReportSaveError(f"Could not save the report ({exc.strerror or exc}): {target}")
-        return target
+    parent, leaf = os.path.split(target)
+    if os.path.splitext(leaf)[1].lower() != ".txt":
+        raise ReportSaveError("The report must be saved as a .txt file.")
     try:
-        fh = open(target, "x", encoding="utf-8", newline="")   # "x" never replaces an existing file
-    except FileExistsError:
-        raise ReportSaveError(f"A file with that name already exists and was left untouched: {target}")
+        validate_name(leaf)
+        with ExitStack() as stack:
+            directory = stack.enter_context(PinnedDirectory(parent))
+            try:
+                existing = directory.stat(leaf)
+            except FileNotFoundError:
+                existing = None
+            if existing is not None:
+                if not stat.S_ISREG(existing.st_mode) or getattr(existing, "st_file_attributes", 0) & 0x400:
+                    raise ReportSaveError("Refusing to replace a link or non-regular file.")
+                if not overwrite:
+                    raise ReportSaveError("A file with that name already exists and was left untouched.")
+                if not inputs_known:
+                    raise ReportSaveError("Cannot replace a file while approved input paths are unknown.")
+            # Pin input parents too. Identity + name protects missing input paths;
+            # samefile additionally rejects existing hard-link aliases.
+            parents = {os.path.normcase(parent): directory}
+            for protected in protected_paths:
+                if not protected:
+                    continue
+                pdir, pname = os.path.split(os.path.abspath(protected))
+                key = os.path.normcase(pdir)
+                pinned = parents.get(key)
+                if pinned is None:
+                    pinned = stack.enter_context(PinnedDirectory(pdir))
+                    parents[key] = pinned
+                if pinned.identity == directory.identity and os.path.normcase(pname) == os.path.normcase(leaf):
+                    raise ReportSaveError("Refusing to save the report over an input file.")
+                try:
+                    inp = pinned.stat(pname)
+                except FileNotFoundError:
+                    continue
+                if existing and os.path.samestat(existing, inp):
+                    raise ReportSaveError("Refusing to replace a hard link to an input file.")
+            data = text.replace("\n", os.linesep).encode("utf-8")
+            name = ".publishing-check-" + secrets.token_hex(16) + ".tmp" if existing else leaf
+            fd = directory.open_new(name)
+            try:
+                if existing and os.name == "posix":
+                    os.fchmod(fd, existing.st_mode & 0o777)
+                _write(fd, data)
+                fd = None
+                if existing:
+                    directory.replace(name, leaf)
+            except BaseException:
+                if fd is not None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                try:
+                    directory.unlink(name)
+                except OSError:
+                    pass
+                raise
     except OSError as exc:
-        raise ReportSaveError(f"Could not save the report ({exc.strerror or exc}): {target}")
-    try:
-        with fh:
-            fh.write(data)
-    except OSError as exc:
-        _remove_quietly(target)   # we created it: do not leave a partial report behind
-        raise ReportSaveError(f"Could not save the report ({exc.strerror or exc}): {target}")
+        raise ReportSaveError(f"Could not safely save the report: {exc}") from exc
     return target
-
-
-def _remove_quietly(path: str) -> None:
-    try:
-        os.remove(path)
-    except OSError:
-        pass

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 from dataclasses import dataclass
@@ -10,6 +9,7 @@ from dataclasses import dataclass
 from .findings import ERROR, Finding
 from .normalize import normalize
 from .readers import TXT_BREAK_MODES
+from .limits import bounded_read, ResourceLimit, MAX_MANIFEST_BYTES, MAX_CHAPTERS
 
 TOP_KEYS = {"manifest_version", "title", "sources_include_heading", "txt_paragraph_breaks",
             "front_matter_source", "chapters"}
@@ -87,9 +87,7 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
         err(f"manifest file not found ({path}).")
         return None, errors
     try:
-        with open(path, "rb") as fh:
-            raw = fh.read()
-        digest = hashlib.sha256(raw).hexdigest()
+        raw, digest, _ = bounded_read(path, MAX_MANIFEST_BYTES)
         if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
             err(f"is saved as UTF-16 (\"Unicode\") text. {_SAVE_AS_UTF8}")
             return None, errors
@@ -105,6 +103,9 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
         return None, errors
     except _DuplicateKey as exc:
         err(f'the setting "{exc}" appears twice in the same place. Keep only one.')
+        return None, errors
+    except (ResourceLimit, RecursionError) as exc:
+        err(f"manifest exceeds safety limits ({exc}).")
         return None, errors
     except OSError as exc:
         err(f"could not be opened ({exc.strerror or exc}).")
@@ -147,6 +148,9 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
     if not isinstance(chapters_raw, list) or not chapters_raw:
         err('"chapters" must be a non-empty list.')
         chapters_raw = []
+    if len(chapters_raw) > MAX_CHAPTERS:
+        err(f"at most {MAX_CHAPTERS} chapter entries are supported per check.")
+        return None, errors
     seen_headings: dict[str, int] = {}
     seen_paths: dict[str, int] = {}
     if front_path:

@@ -205,7 +205,8 @@ class AtomicSaving(BookTestCase):
 
     def test_failed_replace_keeps_the_old_report(self):
         target = self.write_text("report.txt", "old report")
-        with mock.patch("os.replace", side_effect=OSError(28, "No space left on device")):
+        with mock.patch("publishing_checker.safe_directory.PinnedDirectory.replace",
+                        side_effect=OSError(28, "No space left on device")):
             with self.assertRaises(ReportSaveError):
                 save_report("new report", target, [], overwrite=True)
         with open(target, encoding="utf-8") as fh:
@@ -214,33 +215,19 @@ class AtomicSaving(BookTestCase):
 
     def test_failed_new_save_leaves_no_partial_file(self):
         target = self.path("report.txt")
-        real_open = open
-
-        class Failing:
-            def __init__(self, fh):
-                self.fh = fh
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *exc):
-                self.fh.close()
-
-            def write(self, data):
-                self.fh.write(data[:10])
+        def partial_write(fd, data):
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data[:10])
                 raise OSError(28, "No space left on device")
-
-        def fake_open(path, mode="r", *args, **kw):
-            fh = real_open(path, mode, *args, **kw)
-            return Failing(fh) if path == target and mode == "x" else fh
-        with mock.patch("builtins.open", side_effect=fake_open):
+        with mock.patch("publishing_checker.saving._write", side_effect=partial_write):
             with self.assertRaises(ReportSaveError):
                 save_report("a long report text", target, [])
         self.assertFalse(os.path.exists(target))
 
     def test_unwritable_folder_is_a_clear_error(self):
         target = self.write_text("report.txt", "old report")
-        with mock.patch("tempfile.mkstemp", side_effect=PermissionError(13, "Permission denied")):
+        with mock.patch("publishing_checker.safe_directory.PinnedDirectory.open_new",
+                        side_effect=PermissionError(13, "Permission denied")):
             with self.assertRaises(ReportSaveError) as ctx:
                 save_report("new", target, [], overwrite=True)
         self.assertIn("Permission denied", str(ctx.exception))

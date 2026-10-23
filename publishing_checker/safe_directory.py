@@ -1,0 +1,90 @@
+"""Pin save-directory identity instead of re-resolving mutable parent paths."""
+
+from contextlib import ExitStack
+import os
+
+
+class PinnedDirectory:
+    """Windows and POSIX both use handle-relative operations and reject reparse/link components.
+
+    Links/reparse components are unsupported. Failure to establish these
+    protections fails the save, without falling back to path-only checks.
+    """
+    def __init__(self, path):
+        if os.name == "nt":
+            for part in os.path.splitdrive(path)[1].replace("/", "\\").split("\\"):
+                if part and part not in (".", ".."):
+                    validate_name(part)
+        self.path = os.path.abspath(path)
+        self.stack = ExitStack()
+        self.fd = None
+
+    def __enter__(self):
+        try:
+            if os.name == "nt":
+                self._windows()
+            elif os.name == "posix" and os.open in os.supports_dir_fd:
+                self._posix()
+            else:
+                raise OSError("This platform does not support safe report saving.")
+            return self
+        except BaseException:
+            self.stack.close()
+            raise
+
+    def __exit__(self, *args):
+        return self.stack.__exit__(*args)
+
+    def _posix(self):
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        fd = os.open("/", flags)
+        self.stack.callback(os.close, fd)
+        for part in self.path.split(os.sep):
+            if part:
+                fd = os.open(part, flags, dir_fd=fd)
+                self.stack.callback(os.close, fd)
+        self.fd = fd
+        st = os.fstat(fd)
+        self.identity = (st.st_dev, st.st_ino)
+
+    def _windows(self):
+        from .windows_directory import WindowsDirectory
+        self.win = WindowsDirectory(self.path, self.stack, validate_name)
+        self.identity = self.win.identity
+
+    def name(self, leaf):
+        validate_name(leaf)
+        return os.path.join(self.path, leaf) if self.fd is None else leaf
+
+    def stat(self, leaf):
+        if os.name == "nt":
+            return self.win.stat(leaf)
+        return os.stat(self.name(leaf), dir_fd=self.fd, follow_symlinks=False)
+
+    def open_new(self, leaf):
+        if os.name == "nt":
+            return self.win.open_new(leaf)
+        return os.open(self.name(leaf), os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                       getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0),
+                       0o600, dir_fd=self.fd)
+
+    def unlink(self, leaf):
+        if os.name == "nt":
+            return self.win.unlink(leaf)
+        os.unlink(self.name(leaf), dir_fd=self.fd)
+
+    def replace(self, source, target):
+        if os.name == "nt":
+            return self.win.replace(source, target)
+        os.replace(self.name(source), self.name(target), src_dir_fd=self.fd, dst_dir_fd=self.fd)
+
+
+def validate_name(name):
+    if not name or name in (".", "..") or os.sep in name or (os.altsep and os.altsep in name):
+        raise OSError("Invalid report path component.")
+    if os.name == "nt":
+        stem = name.split(".", 1)[0].upper()
+        if (name.endswith((".", " ")) or any(c in '<>:"|?*' or ord(c) < 32 for c in name)
+                or stem in {"CON", "PRN", "AUX", "NUL"}
+                or stem in {f"{p}{n}" for p in ("COM", "LPT") for n in "123456789¹²³"}):
+            raise OSError("Windows device, stream or ambiguous path names are refused.")

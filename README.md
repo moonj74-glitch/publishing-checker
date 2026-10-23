@@ -392,3 +392,48 @@ during a 3-second check was about 25 ms. This is evidence for the window logic, 
 | `tools/benchmark.py` | Times the check on artificial books (temporary folder only) and verifies the results. |
 | `tools/gui_selftest.py` | Drives the real window automatically (temporary folder only) and prints PASS/FAIL per item. |
 | `Start Publishing Checker.bat`, `Run Example Check.bat` | Double-click launchers for Windows. |
+
+
+## Security limits (1.3.2)
+
+Report values display control and directional-formatting characters as visible
+Unicode escapes. This applies to the console, window report and saved report;
+comparison still uses the original normalized text, never the escaped display.
+
+Inputs must be regular files. The reader checks size before allocation and also
+bounds bytes actually read, including files that grow during the read. Limits:
+32 MiB per DOCX, 8 MiB per TXT, 1 MiB manifest, 256 chapters; 4 million text
+characters and 30,000 paragraphs per document; 64 MiB, 8 million characters and
+60,000 paragraphs across a check. An exceeded input limit is ERROR, never PASS.
+
+DOCX ZIP directories are checked before indexing: at most 1,024 members and a
+2 MiB central directory. Duplicate names, ZIP64/multi-disk archives, inconsistent
+metadata, expansion over 64 MiB, or compression ratios over 200:1 are rejected.
+Consumed XML is limited to 16 MiB total, 200,000 nodes, 8 million text characters
+and depth 64. Individual parts are capped at 12 MiB (styles.xml: 2 MiB;
+relationships: 256 KiB). DTD/entity declarations are rejected. Parsed parts and
+relationship lists are cached; repeated header/footer targets are inspected once.
+Oversized headers/styles cannot silently become a limited-coverage PASS.
+
+Detailed comparison shares a finite work budget and a 15-second diagnostic
+deadline, with a preflight bound on each sequence comparison and paragraph token
+analysis. When that budget is reached, partial diagnostics are discarded and the
+complete ordered text is compared exactly. Differences still give DIFFERENCES;
+identical text can pass. The report identifies the omitted chapter diagnostics.
+The deadline is checked between bounded operations, not a hard process timeout.
+
+Report saving uses pinned directory handles and relative file operations on both
+Windows and POSIX. Replacing an existing report remains explicit and atomic.
+Parent replacement cannot redirect writes into a different directory. Symlink /
+junction / other reparse components and Windows device/stream names are refused;
+Windows network/device paths are not supported for saving. If safe handles cannot
+be established, saving fails without an unsafe fallback. If a folder is renamed
+concurrently, operations remain in the originally opened directory. Use a stable
+folder to ensure that the returned path still names the report afterwards.
+
+Verification for this security revision: Python 3.14.7 on Windows, 229 tests run,
+226 passed and 3 platform skips (POSIX permissions, unavailable symlink creation,
+and the missing-Tkinter case). The suite includes actual Windows parent-directory
+substitution and junction rejection. GUI wiring uses stand-ins; this is not a
+claim of visual testing or native Save As dialog testing. POSIX handle operations
+have dedicated tests but were not executed on this Windows host.

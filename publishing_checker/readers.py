@@ -8,13 +8,16 @@ overall check can never PASS.
 from __future__ import annotations
 
 import codecs
-import hashlib
 import io
 import os
 import posixpath
 import zipfile
 from dataclasses import dataclass, field
 from xml.etree import ElementTree as ET
+
+from .docx_limits import preflight, XMLBudget, MAX_RELATIONSHIPS
+from .limits import (ResourceLimit, bounded_read, check_paragraphs, MAX_FILE_BYTES,
+                     MAX_TEXT_BYTES, MAX_CHARS, MAX_LINES)
 
 from .findings import ERROR, NOTE, Finding, Paragraph
 from .normalize import normalize
@@ -27,7 +30,6 @@ NOT_CHECKED = "Not checked"
 TXT_BREAK_MODES = ("blank_line", "each_line")
 
 # Refuse to unpack suspiciously large XML parts (protects against zip bombs).
-MAX_XML_BYTES = 200 * 1024 * 1024
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
@@ -52,14 +54,10 @@ class ReadResult:
 
 def fingerprint(path: str) -> str:
     """SHA-256 of a file's current contents, or "" if it cannot be read."""
-    digest = hashlib.sha256()
     try:
-        with open(path, "rb") as fh:
-            for block in iter(lambda: fh.read(1 << 20), b""):
-                digest.update(block)
-    except OSError:
+        return bounded_read(path, collect=False)[1]
+    except (OSError, ResourceLimit):
         return ""
-    return digest.hexdigest()
 
 
 def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") -> ReadResult:
@@ -83,13 +81,17 @@ def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") 
         return fail(f"{display_name}: this is not a file ({path}).")
     try:
         # Read once: the fingerprint describes exactly the bytes that are parsed.
-        with open(path, "rb") as fh:
-            data = fh.read()
-        result.sha256, result.size = hashlib.sha256(data).hexdigest(), len(data)
+        data, result.sha256, result.size = bounded_read(
+            path, MAX_TEXT_BYTES if ext == ".txt" else MAX_FILE_BYTES)
         if ext == ".txt":
             _read_txt(data, display_name, txt_breaks, result)
         else:
             _read_docx(data, display_name, result)
+        if result.paragraphs is not None:
+            check_paragraphs(result.paragraphs)
+    except ResourceLimit as exc:
+        result.paragraphs = None
+        fail(str(exc))
     except OSError as exc:
         return fail(f"{display_name}: could not be opened ({exc.strerror or exc}).")
     except Exception as exc:  # e.g. corrupt compressed data: report, never crash or pass
@@ -122,6 +124,8 @@ def _read_txt(data: bytes, name: str, breaks: str, result: ReadResult) -> None:
             f"{name}: contains NUL characters; it is probably not a plain UTF-8 text file.",
             source=name))
         return
+    if len(text) > MAX_CHARS or text.count("\n") + text.count("\r") > MAX_LINES:
+        raise ResourceLimit("Text exceeds the character or line safety limit.")
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     paragraphs: list[Paragraph] = []
     pending: list[str] = []
@@ -180,13 +184,9 @@ def _is_true(elem: ET.Element) -> bool:
 
 
 def _read_zip_xml(zf: zipfile.ZipFile, name: str) -> ET.Element | None:
-    try:
-        info = zf.getinfo(name)
-    except KeyError:
-        return None
-    if info.file_size > MAX_XML_BYTES:
-        raise ValueError(f"part {name} is too large to check safely")
-    return ET.fromstring(zf.read(info))
+    if not hasattr(zf, "_safety_budget"):
+        zf._safety_budget = XMLBudget(zf)
+    return zf._safety_budget.parse(zf, name)
 
 
 def _main_part_name(zf: zipfile.ZipFile) -> str:
@@ -206,8 +206,15 @@ def _on(value: str | None) -> bool:
 def _relationships(zf: zipfile.ZipFile, part: str) -> list[ET.Element]:
     """The relationships of a package part ([] if it has none)."""
     folder = posixpath.dirname(part)
+    budget = zf._safety_budget
+    if part in budget.relationships:
+        return budget.relationships[part]
     rels = _read_zip_xml(zf, posixpath.join(folder, "_rels", posixpath.basename(part) + ".rels"))
-    return [] if rels is None else list(rels.iter("{%s}Relationship" % REL_NS))
+    result = [] if rels is None else list(rels.iter("{%s}Relationship" % REL_NS))
+    if len(result) > MAX_RELATIONSHIPS:
+        raise ResourceLimit("Too many document relationships.")
+    budget.relationships[part] = result
+    return result
 
 
 def _target(part: str, rel: ET.Element) -> str:
@@ -227,6 +234,8 @@ def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str
     rels_name = posixpath.join(folder, "_rels", posixpath.basename(part) + ".rels")
     try:
         rels = _relationships(zf, part)
+    except ResourceLimit:
+        raise
     except Exception as exc:
         return None, f"its relationship list {rels_name} cannot be read ({exc})"
     targets = [rel for rel in rels if rel.get("Type", "").endswith("/relationships/styles")]
@@ -244,6 +253,8 @@ def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str
     name = _target(part, rel)
     try:
         styles = _read_zip_xml(zf, name)
+    except ResourceLimit:
+        raise
     except Exception as exc:
         return None, f"its styles part {name} cannot be read ({exc})"
     if styles is None:
@@ -259,8 +270,11 @@ def _header_footer_text(zf: zipfile.ZipFile, part: str) -> tuple[int, str, bool]
     count, first, unreadable = 0, "", False
     try:
         rels = _relationships(zf, part)
+    except ResourceLimit:
+        raise
     except Exception:
         return 0, "", True
+    seen = set()
     for rel in rels:
         kind = rel.get("Type", "")
         if not kind.endswith(("/relationships/header", "/relationships/footer")):
@@ -269,7 +283,13 @@ def _header_footer_text(zf: zipfile.ZipFile, part: str) -> tuple[int, str, bool]
             unreadable = True
             continue
         try:
-            root = _read_zip_xml(zf, _target(part, rel))
+            target = _target(part, rel)
+            if target in seen:
+                continue
+            seen.add(target)
+            root = _read_zip_xml(zf, target)
+        except ResourceLimit:
+            raise
         except Exception:
             root = None
         if root is None:
@@ -346,7 +366,10 @@ class _StyleInfo:
             self.defaults_hidden = v is not None and _is_true(v)
             n = dd.find(f"{_w('pPrDefault')}/{_w('pPr')}/{_w('numPr')}/{_w('numId')}")
             self.defaults_numbered = n is not None and n.get(_w("val"), "0") != "0"
-        for st in styles.findall(_w("style")):
+        entries = styles.findall(_w("style"))
+        if len(entries) > 1024:
+            raise ResourceLimit("Too many Word styles.")
+        for st in entries:
             sid = st.get(_w("styleId"))
             kind = st.get(_w("type"), "paragraph")
             if not sid:
@@ -368,6 +391,8 @@ class _StyleInfo:
         chain: list[ET.Element] = []
         seen: set[str] = set()
         while sid and sid in styles and sid not in seen:
+            if len(seen) >= 64:
+                raise ResourceLimit("Style inheritance exceeds the safety limit.")
             seen.add(sid)
             st = styles[sid]
             chain.append(st)
@@ -557,7 +582,9 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
         result.findings.append(Finding(NOTE, NOT_CHECKED, f"{name}: {message}", source=name))
 
     try:
+        preflight(data)
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            zf._safety_budget = XMLBudget(zf)
             part = _main_part_name(zf)
             root = _read_zip_xml(zf, part)
             styles, styles_problem = _load_styles(zf, part)
@@ -566,6 +593,8 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
         error("Unreadable input", "is not a valid .docx file. It may be damaged, password-protected, "
               "or an older .doc file renamed to .docx.")
         return
+    except ResourceLimit:
+        raise
     except (ET.ParseError, ValueError, RuntimeError, NotImplementedError, EOFError) as exc:
         error("Unreadable input", f"could not be read as a Word document ({exc}).")
         return
