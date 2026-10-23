@@ -11,3 +11,13 @@ def safe_text(value: str) -> str:
     """
     return "".join(f"\\u{ord(ch):04X}" if unicodedata.category(ch) in
                    {"Cc", "Cf", "Cs", "Zl", "Zp"} else ch for ch in value)
+
+
+def report_filename(stem: str) -> str:
+    """A safe suggestion, not a filesystem encoding of the actual input path."""
+    # Escapes from safe_text contain backslashes, which are path separators on
+    # Windows. Use a fixed suggestion for unsafe or excessive basenames instead.
+    if (not stem or len(stem) > 120 or stem != safe_text(stem)
+            or any(ch in '<>:"/\\|?*' for ch in stem) or stem.endswith((' ', '.'))):
+        return "Publishing Checker - check report.txt"
+    return f"{stem} - check report.txt"

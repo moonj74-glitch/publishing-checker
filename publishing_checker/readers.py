@@ -11,6 +11,7 @@ import codecs
 import io
 import os
 import posixpath
+import re
 import zipfile
 from dataclasses import dataclass, field
 from xml.etree import ElementTree as ET
@@ -306,8 +307,9 @@ def _header_footer_text(zf: zipfile.ZipFile, part: str) -> tuple[int, str, bool]
 
 
 def _literal_text(root: ET.Element) -> str:
-    """Text typed into a part, leaving out field results (page numbers, dates,
-    STYLEREF running heads ...), which Word generates rather than the author."""
+    """Suppress only recognized furniture fields; all others need review."""
+    if not _furniture_fields_only(root):
+        return "unsupported or malformed header/footer field content"
     in_simple = {id(t) for f in root.iter(_w("fldSimple")) for t in f.iter(_w("t"))}
     fields: list[bool] = []   # one entry per open complex field (True once past "separate")
     out = []
@@ -323,6 +325,55 @@ def _literal_text(root: ET.Element) -> str:
         elif el.tag == _w("t") and not fields and id(el) not in in_simple:
             out.append(el.text or "")
     return normalize(" ".join(out))
+
+
+def _furniture_fields_only(root: ET.Element) -> bool:
+    """Default-deny field instructions. Never evaluate or fetch field content.
+
+    Only PAGE/NUMPAGES/SECTIONPAGES and Heading 1-9 STYLEREF running heads
+    are furniture. Nested fields, unknown switches and malformed structures
+    remain explicitly unchecked, even if no cached text is present.
+    """
+    allowed = re.compile(r'(?:PAGE|NUMPAGES|SECTIONPAGES|STYLEREF\s+"Heading [1-9]")'
+                         r'(?:\s+\\\*\s+MERGEFORMAT)?', re.IGNORECASE)
+    simple_depth = 0
+    complex_code = None
+    separated = False
+    code = []
+    stack = [(root, False)]
+    while stack:
+        el, closing = stack.pop()
+        if closing:
+            if el.tag == _w("fldSimple"):
+                simple_depth -= 1
+            continue
+        stack.append((el, True))
+        stack.extend((child, False) for child in reversed(el))
+        if el.tag == _w("fldSimple"):
+            if simple_depth or complex_code is not None or not allowed.fullmatch(el.get(_w("instr"), "").strip()):
+                return False
+            simple_depth += 1
+        elif el.tag == _w("fldChar"):
+            if simple_depth:
+                return False
+            kind = el.get(_w("fldCharType"))
+            if kind == "begin" and complex_code is None:
+                complex_code, separated, code = True, False, []
+            elif kind == "separate" and complex_code is not None and not separated:
+                if not allowed.fullmatch("".join(code).strip()):
+                    return False
+                separated = True
+            elif kind == "end" and complex_code is not None and separated:
+                complex_code = None
+            else:
+                return False
+        elif el.tag == _w("instrText"):
+            if simple_depth or complex_code is None or separated:
+                return False
+            code.append(el.text or "")
+        elif el.tag == _w("t") and complex_code is not None and not separated:
+            return False
+    return complex_code is None
 
 
 SYMBOL_FONTS = {"symbol", "wingdings", "wingdings 2", "wingdings 3", "webdings", "zapf dingbats",

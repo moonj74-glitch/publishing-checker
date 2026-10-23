@@ -20,7 +20,7 @@ from . import __version__
 from .check import DIFFERENCES, INCOMPLETE, PASS, PASS_LIMITED, changed_inputs, run_check
 from .report import render
 from .saving import ReportSaveError, save_report, target_snapshot
-from .presentation import safe_text
+from .presentation import safe_text, report_filename
 
 STATUS_COLORS = {PASS: "#1b6e20", PASS_LIMITED: "#7a5a00", DIFFERENCES: "#a35200", INCOMPLETE: "#b00020"}
 STATUS_TEXT = {
@@ -63,15 +63,17 @@ class CheckerWindow:
         self.manifest_var = tk.StringVar()
         self.manuscript_var = tk.StringVar()
         self.status_var = tk.StringVar(value="Choose the manifest and the assembled manuscript, then click Run check.")
+        self.manifest_display = tk.StringVar()
+        self.manuscript_display = tk.StringVar()
 
         frame = tk.Frame(root, padx=10, pady=10)
         frame.pack(fill="both", expand=True)
         frame.columnconfigure(1, weight=1)
         tk.Label(frame, text="Manifest (.json):").grid(row=0, column=0, sticky="w")
-        tk.Entry(frame, textvariable=self.manifest_var).grid(row=0, column=1, sticky="ew", padx=5)
+        tk.Entry(frame, textvariable=self.manifest_display, state="readonly").grid(row=0, column=1, sticky="ew", padx=5)
         tk.Button(frame, text="Browse...", command=self.pick_manifest).grid(row=0, column=2)
         tk.Label(frame, text="Assembled manuscript:").grid(row=1, column=0, sticky="w", pady=(5, 0))
-        tk.Entry(frame, textvariable=self.manuscript_var).grid(row=1, column=1, sticky="ew", padx=5, pady=(5, 0))
+        tk.Entry(frame, textvariable=self.manuscript_display, state="readonly").grid(row=1, column=1, sticky="ew", padx=5, pady=(5, 0))
         tk.Button(frame, text="Browse...", command=self.pick_manuscript).grid(row=1, column=2, pady=(5, 0))
 
         buttons = tk.Frame(frame)
@@ -123,7 +125,7 @@ class CheckerWindow:
         self.status_label.configure(fg=color)
 
     def current_inputs(self) -> tuple[str, str]:
-        return self.manifest_var.get().strip(), self.manuscript_var.get().strip()
+        return self.manifest_var.get(), self.manuscript_var.get()
 
     def later(self, ms: int, fn) -> None:
         if self.closing:
@@ -148,6 +150,8 @@ class CheckerWindow:
 
     # ------------------------------------------------------------ events
     def paths_changed(self, *_args) -> None:
+        self.manifest_display.set(safe_text(self.manifest_var.get()))
+        self.manuscript_display.set(safe_text(self.manuscript_var.get()))
         # A shown report belongs to the files that were checked; don't save it
         # under the impression it describes newly selected files.
         if self.result is not None:
@@ -192,14 +196,27 @@ class CheckerWindow:
             self.show(f"ERROR - the check stopped unexpectedly: {safe_text(repr(error))}\nThis is NOT a pass.")
             self.set_status(STATUS_TEXT[INCOMPLETE], "#b00020")
             return
-        self.show(text)
         if self.current_inputs() != inputs:
             # The selection changed while the check ran: this report describes
             # the previous selection, so it must not be saved as if it were current.
             self.set_status("Files changed while checking - click Run check again.")
+            self.show("The selection changed while checking. Run the check again.")
+            return
+        # The worker's final check predates delivery to the UI. Validate on both
+        # sides of the watcher baseline so a change cannot become that baseline.
+        if changed_inputs(result):
+            self.mark_stale(STALE)
+            self.show(text if result.status == INCOMPLETE else STALE)
+            if result.status == INCOMPLETE:
+                self.set_status(f"Result: {STATUS_TEXT[INCOMPLETE]}", STATUS_COLORS[INCOMPLETE])
+            return
+        self.snapshot = {rec.path: _stat(rec.path) for rec in result.inputs}
+        if changed_inputs(result):
+            self.show(STALE)
+            self.mark_stale(STALE)
             return
         self.result, self.text = result, text
-        self.snapshot = {rec.path: _stat(rec.path) for rec in result.inputs}
+        self.show(text)
         self.set_status(f"Result: {STATUS_TEXT[result.status]}", STATUS_COLORS[result.status])
         self.save_button.configure(state="normal")
         self.later(self.WATCH_MS, self.watch)
@@ -233,7 +250,7 @@ class CheckerWindow:
         stem = os.path.splitext(os.path.basename(result.manuscript_path))[0]
         path = self.filedialog.asksaveasfilename(title="Save report as", defaultextension=".txt",
                                                  initialdir=os.path.dirname(result.manuscript_path),
-                                                 initialfile=f"{stem} - check report.txt",
+                                                 initialfile=report_filename(stem),
                                                  filetypes=[("Text file", "*.txt")])
         if not path:
             return

@@ -31,7 +31,7 @@ def target_snapshot(path):
 
 
 def _write(fd, data):
-    with os.fdopen(fd, "wb") as fh:
+    with os.fdopen(os.dup(fd), "wb") as fh:
         fh.write(data)
         fh.flush()
         os.fsync(fh.fileno())
@@ -53,6 +53,7 @@ def save_report(text: str, path: str, protected_paths: list[str], *,
         validate_name(leaf)
         with ExitStack() as stack:
             directory = stack.enter_context(PinnedDirectory(parent))
+            directory.require_private()
             try:
                 existing = directory.stat(leaf)
             except FileNotFoundError:
@@ -96,22 +97,19 @@ def save_report(text: str, path: str, protected_paths: list[str], *,
                 if existing:
                     directory.prepare_replace(name, leaf, fd, existing)
                 _write(fd, data)
-                fd = None
+                directory.verify_source(name, fd)
                 if existing:
                     if _identity(directory, directory.stat(leaf)) != observed:
                         raise ReportSaveError("The report target changed while saving; it was left untouched.")
-                    directory.replace(name, leaf)
+                    directory.replace(name, leaf, fd, existing)
             except BaseException:
-                if fd is not None:
-                    try:
-                        os.close(fd)
-                    except OSError:
-                        pass
                 try:
-                    directory.unlink(name)
+                    directory.discard(name, fd)
                 except OSError:
                     pass
                 raise
+            finally:
+                os.close(fd)
     except OSError as exc:
         raise ReportSaveError(f"Could not safely save the report: {exc}") from exc
     return target

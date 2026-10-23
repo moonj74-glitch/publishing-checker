@@ -216,7 +216,7 @@ class AtomicSaving(BookTestCase):
     def test_failed_new_save_leaves_no_partial_file(self):
         target = self.path("report.txt")
         def partial_write(fd, data):
-            with os.fdopen(fd, "wb") as fh:
+            with os.fdopen(os.dup(fd), "wb") as fh:
                 fh.write(data[:10])
                 raise OSError(28, "No space left on device")
         with mock.patch("publishing_checker.saving._write", side_effect=partial_write):

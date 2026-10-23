@@ -2,6 +2,7 @@
 
 from contextlib import ExitStack
 import os
+import stat
 
 
 class PinnedDirectory:
@@ -73,18 +74,60 @@ class PinnedDirectory:
             return self.win.unlink(leaf)
         os.unlink(self.name(leaf), dir_fd=self.fd)
 
-    def replace(self, source, target):
+    def require_private(self):
+        """No portable atomic conditional replacement exists in hostile folders.
+
+        Enforce a private destination, rather than claiming pathname checks
+        alone protect against malicious directory writers.
+        """
+        if os.name == 'nt':
+            return self.win.require_private(self.win.handle)
+        current = os.fstat(self.fd)
+        self._private_posix(current)
+        if not hasattr(os, 'listxattr') or os.listxattr(self.fd):
+            raise OSError('Report directories with extended permissions are unsupported.')
+
+    @staticmethod
+    def _private_posix(current):
+        if current.st_uid != os.geteuid() or current.st_mode & 0o022:
+            raise OSError('Choose a private report directory/file owned by your account, without other writers.')
+
+    def verify_source(self, leaf, fd):
+        current = self.win.stat_handle(fd) if os.name == 'nt' else os.fstat(fd)
+        named = self.stat(leaf)
+        if not stat.S_ISREG(named.st_mode) or not os.path.samestat(current, named):
+            raise OSError('The newly written report name changed while saving.')
+
+    def discard(self, leaf, fd):
+        if os.name == 'nt':
+            return self.win.discard(fd)
+        self.verify_source(leaf, fd)
+        self.unlink(leaf)
+
+    def replace(self, source, target, fd, existing):
+        self.require_private()
+        self.verify_source(source, fd)
         if os.name == "nt":
-            return self.win.replace(source, target)
-        self._posix_metadata(target)
+            return self.win.replace(source, target, fd, existing)
+        current = self._posix_metadata(target)
+        prepared = os.fstat(fd)
+        if (not os.path.samestat(current, existing)
+                or (current.st_size, current.st_mtime_ns) != (existing.st_size, existing.st_mtime_ns)
+                or (current.st_uid, current.st_gid, current.st_mode & 0o777)
+                != (prepared.st_uid, prepared.st_gid, prepared.st_mode & 0o777)):
+            raise OSError('Report target changed before replacement.')
         os.replace(self.name(source), self.name(target), src_dir_fd=self.fd, dst_dir_fd=self.fd)
 
     def _posix_metadata(self, leaf):
-        fd = os.open(self.name(leaf), os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.fd)
+        fd = os.open(self.name(leaf), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.fd)
         try:
+            current = os.fstat(fd)
+            if not stat.S_ISREG(current.st_mode):
+                raise OSError('Report target is not a regular file.')
+            self._private_posix(current)
             if not hasattr(os, 'listxattr') or os.listxattr(fd):
                 raise OSError('Replacing a report with extended security metadata is unsupported.')
-            return os.fstat(fd)
+            return current
         finally:
             os.close(fd)
 

@@ -261,7 +261,7 @@ any other paragraph.
   cautious, so a style that switches hidden text on and then off again is still reported.
 - **Not checked** (the result becomes PASS (LIMITED COVERAGE) and lists it under "Not covered by this PASS"):
   pictures, drawings, charts and embedded objects (including any text in them); headers and footers
-  that contain typed text (a header or footer holding only automatic fields such as page numbers
+  that contain typed text or unrecognized fields (a header or footer holding only recognized page-number
   is not reported, because that text is generated, not written); comments; and symbol fonts that
   are applied to text (directly, through a style in use, or through the document defaults; a
   symbol-font style that no text uses is not reported). Informational notes also mark tables
@@ -431,8 +431,10 @@ complete ordered text is compared exactly. Differences still give DIFFERENCES;
 identical text can pass. The report identifies the omitted chapter diagnostics.
 The deadline is checked between bounded operations, not a hard process timeout.
 
-Report saving uses pinned directory handles and relative file operations on both
-Windows and POSIX. Replacing an existing report remains explicit and atomic.
+Report saving requires a private destination directory and uses pinned directory
+handles and relative file operations on Windows and POSIX. Replacing an existing
+report remains explicit; the final rename is atomic, but is not an atomic
+compare-and-swap of the destination identity.
 Parent replacement cannot redirect writes into a different directory. Symlink /
 junction / other reparse components and Windows device/stream names are refused;
 Windows network/device paths are not supported for saving. If safe handles cannot
@@ -440,18 +442,40 @@ be established, saving fails without an unsafe fallback. If a folder is renamed
 concurrently, operations remain in the originally opened directory. Use a stable
 folder to ensure that the returned path still names the report afterwards.
 GUI replacement consent is explicit and bound to the observed target identity,
-size and modification time; a changed target is rejected before replacement.
+size and modification time; detected target changes are rejected before replacement.
 Windows overwrite checks owner, group, DACL and integrity label before writing
 and again before replacement. File-specific permissions that a new file would
 not preserve, and EFS-encrypted targets, are refused: use a new report name.
 POSIX overwrite preserves owner/group/mode and refuses extended metadata it
 cannot preserve. Source files reached through links cannot be save targets.
 
-Verification for this security revision: Python 3.14.7 on Windows, 246 tests run,
-243 passed and 3 platform skips (POSIX permissions, unavailable symlink creation,
+Hostile shared destinations are refused. On POSIX the directory and existing
+report must belong to the current user, must not grant group/other write access,
+and must have no extended permissions that the checker cannot preserve. Windows
+requires the owner and effective mutation rights to be restricted to the current
+account, SYSTEM and administrators; unfamiliar permission structures fail closed.
+These identities are trusted. Concurrent malicious changes by the same account,
+an administrator or software running as that account are outside the safety
+boundary. Do not save into a folder actively rearranged by another program.
+The written file handle stays open through publication. Windows denies other
+write/delete opens and renames through that original handle; POSIX verifies its
+identity before rename. POSIX metadata opens are nonblocking and regular-file-only.
+
+The window rechecks input hashes around its watcher baseline before accepting a
+worker result. Selected paths have escaped read-only displays; raw paths remain
+unchanged for file access. Unsafe basenames receive a neutral report-name
+suggestion. Header/footer fields default to limited coverage; only PAGE,
+NUMPAGES, SECTIONPAGES and STYLEREF "Heading 1" through "Heading 9" (optionally
+with the MERGEFORMAT switch) are excluded as generated furniture. Their cached
+contents are not independently verified. Nested/malformed fields are unchecked,
+and no field instruction is executed or external content fetched.
+
+Verification for this security revision: Python 3.14.7 on Windows, 260 tests run,
+256 passed and 4 platform skips (two POSIX cases, unavailable symlink creation,
 and the missing-Tkinter case). The suite includes actual Windows parent-directory
 substitution, junction rejection, and a real restrictive DACL on a synthetic
-file. Encryption refusal uses a simulated encrypted-file flag. GUI wiring uses
+file, shared-directory refusal, and blocked write/delete/rename attempts against
+the original report handle. Encryption refusal uses a simulated encrypted-file flag. GUI wiring uses
 stand-ins; this is not a
 claim of visual testing or native Save As dialog testing. POSIX handle operations
 have dedicated tests but were not executed on this Windows host.
