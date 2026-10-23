@@ -124,7 +124,9 @@ def render(result: CheckResult) -> str:
     if result.inputs:
         out += ["", "INPUTS CHECKED", "-" * WIDTH]
         out += _wrap("Contents as read during this check. A file changed afterwards is not covered by "
-                     "this report, and saving a report is refused if an input changed after the check.", "  ")
+                     "this report. Saving revalidates these exact hashes before publication and refuses "
+                     "detected changes. This is a record of checked bytes, not a live certificate of "
+                     "files that may continue to change.", "  ")
         for rec in result.inputs:
             out += _wrap(f"{rec.role}: {rec.display} ({rec.size:,} bytes)", "  ")
             out.append(f"    SHA-256 {safe_text(rec.sha256)}")

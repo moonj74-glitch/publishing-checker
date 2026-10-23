@@ -71,7 +71,8 @@ def main(argv: list[str] | None = None) -> int:
             return USAGE_EXIT
         try:
             written = save_report(text, args.save_report, result.protected_paths(),
-                                  overwrite=args.overwrite_report, inputs_known=result.inputs_known)
+                                  overwrite=args.overwrite_report, inputs_known=result.inputs_known,
+                                  expected_inputs=tuple((r.path, r.sha256) for r in result.inputs))
         except ReportSaveError as exc:
             print(f"REPORT NOT SAVED: {safe_text(str(exc))}", file=sys.stderr)
             return USAGE_EXIT

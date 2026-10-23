@@ -228,8 +228,8 @@ the check** (their SHA-256 fingerprints are listed in the report's INPUTS CHECKE
 A PASS does **not** establish:
 
 - that the manifest lists the right, approved versions of the chapters (the manifest is trusted);
-- that the files are still the same now: a file edited after the check is not covered, and saving
-  that report is refused;
+- that the files are still the same now: the report identifies the checked bytes;
+  saving refuses detected hash changes, but the report is not a live certificate;
 - anything about content that is not read: headers and footers, comments, pictures, drawings,
   charts, SmartArt and embedded objects, including text inside them;
 - formatting or layout: bold/italics, fonts (text in a symbol font such as Wingdings is compared
@@ -281,7 +281,7 @@ By default nothing is written: the report is only shown. A report is saved only 
   report intact; a failed new save leaves no partial file;
 - the manifest, the approved sources and the manuscript can **never** be replaced, even with
   permission (also checked through links and alternative spellings of the same path);
-- if any input file changed after it was checked (its SHA-256 fingerprint differs), the report is
+- if save-time SHA-256 verification detects an input changed after the check, the report is
   **not saved**: run the check again. The window also notices edited inputs within a few seconds
   (by size and modification time) and disables **Save report...**.
 
@@ -432,7 +432,7 @@ identical text can pass. The report identifies the omitted chapter diagnostics.
 The deadline is checked between bounded operations, not a hard process timeout.
 
 Report saving requires a private destination directory and uses pinned directory
-handles and relative file operations on Windows and POSIX. Replacing an existing
+handles and relative file operations on Windows and supported Linux filesystems. Replacing an existing
 report remains explicit; the final rename is atomic, but is not an atomic
 compare-and-swap of the destination identity.
 Parent replacement cannot redirect writes into a different directory. Symlink /
@@ -449,9 +449,13 @@ not preserve, and EFS-encrypted targets, are refused: use a new report name.
 POSIX overwrite preserves owner/group/mode and refuses extended metadata it
 cannot preserve. Source files reached through links cannot be save targets.
 
-Hostile shared destinations are refused. On POSIX the directory and existing
+Hostile shared destinations are refused. On supported Linux filesystems the directory and existing
 report must belong to the current user, must not grant group/other write access,
-and must have no extended permissions that the checker cannot preserve. Windows
+and must have no extended permissions that the checker cannot preserve. Saving
+supports ext2/3/4, XFS, Btrfs and tmpfs, whose native Linux ACLs are exposed through
+the checked xattr interface. Other POSIX systems and unknown/network/FUSE/stacked
+filesystems are refused because their ACL models have not been established.
+Reading/checking inputs does not depend on this output-filesystem restriction. Windows
 requires the owner and effective mutation rights to be restricted to the current
 account, SYSTEM and administrators; unfamiliar permission structures fail closed.
 These identities are trusted. Concurrent malicious changes by the same account,
@@ -460,6 +464,19 @@ boundary. Do not save into a folder actively rearranged by another program.
 The written file handle stays open through publication. Windows denies other
 write/delete opens and renames through that original handle; POSIX verifies its
 identity before rename. POSIX metadata opens are nonblocking and regular-file-only.
+
+Both interfaces pass the exact checked input hashes into the shared save operation.
+New reports, as well as replacements, are written under an unpublished temporary
+name. The saver revalidates inputs before writing and before publication; detected
+changes remove the temporary file and preserve any original report. Windows holds
+input files against write/delete opens and their ancestor directories against
+renaming through publication. On Linux verification is point-in-time and cannot
+stop unrelated writers: use stable inputs. Reports record the checked hashes,
+and do not certify that the files remain unchanged after publication.
+
+DOCX accepts only stored or DEFLATE members. Other compression methods, including
+LZMA and BZIP2, are refused before decoder construction; output-size budgets alone
+do not constrain every decoder's internal allocation.
 
 The window rechecks input hashes around its watcher baseline before accepting a
 worker result. Selected paths have escaped read-only displays; raw paths remain
@@ -470,8 +487,8 @@ with the MERGEFORMAT switch) are excluded as generated furniture. Their cached
 contents are not independently verified. Nested/malformed fields are unchecked,
 and no field instruction is executed or external content fetched.
 
-Verification for this security revision: Python 3.14.7 on Windows, 260 tests run,
-256 passed and 4 platform skips (two POSIX cases, unavailable symlink creation,
+Verification for this security revision: Python 3.14.7 on Windows, 271 tests run,
+267 passed and 4 platform skips (two POSIX cases, unavailable symlink creation,
 and the missing-Tkinter case). The suite includes actual Windows parent-directory
 substitution, junction rejection, and a real restrictive DACL on a synthetic
 file, shared-directory refusal, and blocked write/delete/rename attempts against

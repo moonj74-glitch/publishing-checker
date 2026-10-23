@@ -34,6 +34,9 @@ def preflight(data: bytes) -> None:
         if pos + 46 > end or data[pos:pos + 4] != b"PK\x01\x02":
             raise ResourceLimit("Invalid ZIP directory entry.")
         name, extra, note = struct.unpack_from("<3H", data, pos + 28)
+        method = struct.unpack_from('<H', data, pos + 10)[0]
+        if method not in (0, 8):
+            raise ResourceLimit('DOCX supports only stored or deflated ZIP members.')
         pos += 46 + name + extra + note
         seen += 1
         if seen > MAX_MEMBERS or pos > end:
@@ -50,6 +53,8 @@ class XMLBudget:
         names = set()
         expanded = 0
         for info in zf.infolist():
+            if info.compress_type not in (0, 8):
+                raise ResourceLimit('DOCX supports only stored or deflated ZIP members.')
             if info.filename in names:
                 raise ResourceLimit("Duplicate ZIP member names are not supported.")
             names.add(info.filename)

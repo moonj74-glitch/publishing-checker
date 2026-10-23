@@ -130,7 +130,7 @@ class SaveHandleSecurity(BookTestCase):
             def race(fd, data):
                 real(fd, data)
                 self.assertGreater(os.fstat(fd).st_size, 0)
-                leaf = next(Path(self.dir).glob('*.tmp')) if overwrite else Path(target)
+                leaf = next(Path(self.dir).glob('*.tmp'))
                 for operation in (lambda: leaf.rename(leaf.with_suffix('.swapped')),
                                   lambda: leaf.unlink(), lambda: leaf.write_text('attacker bytes')):
                     with self.assertRaises(PermissionError): operation()
@@ -191,6 +191,7 @@ class SaveHandleSecurity(BookTestCase):
         directory = PinnedDirectory(self.dir); directory.fd = 123
         # Exercise the algorithm on Windows; actual POSIX execution is separate.
         with mock.patch.object(os, 'O_NOFOLLOW', 131072, create=True), mock.patch.object(os, 'O_NONBLOCK', 2048, create=True), \
+                mock.patch.object(PinnedDirectory, '_linux_acl_model'), \
                 mock.patch.object(os, 'open', return_value=456) as opened, \
                 mock.patch.object(os, 'fstat', return_value=SimpleNamespace(st_mode=stat.S_IFIFO)), \
                 mock.patch.object(os, 'close') as closed:

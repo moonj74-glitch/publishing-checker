@@ -266,7 +266,8 @@ class CheckerWindow:
                     return
             written = save_report(self.text, path, result.protected_paths(),
                                   overwrite=observed is not None, inputs_known=result.inputs_known,
-                                  expected_target=observed)
+                                  expected_target=observed,
+                                  expected_inputs=tuple((r.path, r.sha256) for r in result.inputs))
         except ReportSaveError as exc:
             self.messagebox.showerror("Report not saved", safe_text(str(exc)))
             return

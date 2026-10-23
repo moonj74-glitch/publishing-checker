@@ -36,7 +36,7 @@ class Info(c.Structure):
 
 
 class WindowsDirectory:
-    def __init__(self, path, stack, validate):
+    def __init__(self, path, stack, validate, *, deny_delete=False):
         self.validate = validate
         self.kernel = c.WinDLL('kernel32', use_last_error=True)
         self.nt = c.WinDLL('ntdll')
@@ -59,11 +59,12 @@ class WindowsDirectory:
         drive, rest = os.path.splitdrive(path)
         if len(drive) != 2 or drive[1] != ':':
             raise OSError('Safe saving requires a local drive path (no UNC/device path).')
-        handle = self.open(None, '\\??\\' + drive + '\\', 0x200A0, directory=True)
+        share = 3 if deny_delete else 7
+        handle = self.open(None, '\\??\\' + drive + '\\', 0x200A0, directory=True, share=share)
         stack.callback(self.close, handle)
         for part in (p for p in rest.split('\\') if p):
             validate(part)
-            handle = self.open(handle, part, 0x200A0, directory=True)
+            handle = self.open(handle, part, 0x200A0, directory=True, share=share)
             stack.callback(self.close, handle)
         self.handle = handle
         info = self.info(handle)
@@ -233,11 +234,18 @@ class WindowsDirectory:
             raise OSError('Report target changed before replacement.')
         # Rename the actual written object, never reopen the mutable source name.
         handle = msvcrt.get_osfhandle(fd)
+        self._rename_handle(handle, target, replace=True)
+
+    def publish_new(self, target, fd):
+        self.validate(target)
+        self._rename_handle(msvcrt.get_osfhandle(fd), target, replace=False)
+
+    def _rename_handle(self, handle, target, *, replace):
         raw = target.encode('utf-16-le')
         class Rename(c.Structure):
             _fields_ = [('replace', w.DWORD), ('root', w.HANDLE), ('length', w.DWORD),
                         ('name', c.c_ubyte * (len(raw) + 2))]
-        record = Rename(1, self.handle, len(raw))
+        record = Rename(int(replace), self.handle, len(raw))
         c.memmove(c.addressof(record) + Rename.name.offset, raw, len(raw))
         status = IOStatus()
         code = self.rename(handle, c.byref(status), c.byref(record), c.sizeof(record), 10)

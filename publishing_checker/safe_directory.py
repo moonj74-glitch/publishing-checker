@@ -3,6 +3,7 @@
 from contextlib import ExitStack
 import os
 import stat
+import sys
 
 
 class PinnedDirectory:
@@ -11,7 +12,8 @@ class PinnedDirectory:
     Links/reparse components are unsupported. Failure to establish these
     protections fails the save, without falling back to path-only checks.
     """
-    def __init__(self, path):
+    def __init__(self, path, *, deny_delete=False):
+        self.deny_delete = deny_delete
         if os.name == "nt":
             for part in os.path.splitdrive(path)[1].replace("/", "\\").split("\\"):
                 if part and part not in (".", ".."):
@@ -50,7 +52,7 @@ class PinnedDirectory:
 
     def _windows(self):
         from .windows_directory import WindowsDirectory
-        self.win = WindowsDirectory(self.path, self.stack, validate_name)
+        self.win = WindowsDirectory(self.path, self.stack, validate_name, deny_delete=self.deny_delete)
         self.identity = self.win.identity
 
     def name(self, leaf):
@@ -82,10 +84,29 @@ class PinnedDirectory:
         """
         if os.name == 'nt':
             return self.win.require_private(self.win.handle)
+        self._linux_acl_model(self.fd)
         current = os.fstat(self.fd)
         self._private_posix(current)
         if not hasattr(os, 'listxattr') or os.listxattr(self.fd):
             raise OSError('Report directories with extended permissions are unsupported.')
+
+    @staticmethod
+    def _linux_acl_model(fd):
+        """Fail closed for native ACL models not exposed as Linux POSIX xattrs."""
+        if sys.platform != 'linux':
+            raise OSError('Safe report saving is unsupported on this POSIX ACL platform.')
+        import ctypes
+        libc = ctypes.CDLL(None, use_errno=True)
+        query = libc.fstatfs
+        query.argtypes, query.restype = [ctypes.c_int, ctypes.c_void_p], ctypes.c_int
+        # Oversized, aligned storage; f_type is the first native long on Linux.
+        buffer = (ctypes.c_long * 64)()
+        if query(fd, ctypes.byref(buffer)) != 0:
+            raise OSError(ctypes.get_errno(), 'Cannot inspect report filesystem.')
+        # ext2/3/4, XFS, Btrfs and tmpfs have Linux mode/ACL-xattr semantics.
+        # Unknown, network, FUSE and stacked filesystems are deliberately refused.
+        if buffer[0] & 0xFFFFFFFF not in {0xEF53, 0x58465342, 0x9123683E, 0x01021994}:
+            raise OSError('Safe report saving is unsupported on this filesystem ACL model.')
 
     @staticmethod
     def _private_posix(current):
@@ -118,9 +139,20 @@ class PinnedDirectory:
             raise OSError('Report target changed before replacement.')
         os.replace(self.name(source), self.name(target), src_dir_fd=self.fd, dst_dir_fd=self.fd)
 
+    def publish_new(self, source, target, fd):
+        self.require_private()
+        self.verify_source(source, fd)
+        if os.name == 'nt':
+            return self.win.publish_new(target, fd)
+        # link is exclusive: an arrived target is never overwritten.
+        os.link(self.name(source), self.name(target), src_dir_fd=self.fd,
+                dst_dir_fd=self.fd, follow_symlinks=False)
+        self.unlink(source)
+
     def _posix_metadata(self, leaf):
         fd = os.open(self.name(leaf), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.fd)
         try:
+            self._linux_acl_model(fd)
             current = os.fstat(fd)
             if not stat.S_ISREG(current.st_mode):
                 raise OSError('Report target is not a regular file.')
