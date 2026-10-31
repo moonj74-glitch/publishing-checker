@@ -82,11 +82,12 @@ Enter. A Command Prompt opens in the program folder. Run:
 py -3 -B -m unittest discover -s tests -t .
 ```
 
-**2.2** Expected after about 10-30 seconds: `Ran 212 tests`, then `OK (skipped=N)` with N between
-2 and 4. Copy the last 5 lines into the log. The expected skips on Windows are:
+**2.2** Expected after about 10-30 seconds: `Ran 283 tests`, then `OK (skipped=N)` with N between
+3 and 5 (usually 4). Copy the last 5 lines into the log. The expected skips on Windows are:
 
 - the test for a **missing** Tkinter (Tkinter is installed, so it does not apply);
-- the test that a replaced report keeps its Unix file permissions (Unix only);
+- two Unix-only tests: a replaced report keeps its Unix file permissions, and Unix permission
+  and special-file checks when saving;
 - the symbolic-link test, unless Developer Mode is on (symbolic links need extra Windows
   privileges);
 - the hard-link test, only if the folder is on a drive that cannot make hard links.

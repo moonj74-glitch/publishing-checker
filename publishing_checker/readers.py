@@ -8,13 +8,18 @@ overall check can never PASS.
 from __future__ import annotations
 
 import codecs
-import hashlib
 import io
 import os
 import posixpath
+import re
 import zipfile
 from dataclasses import dataclass, field
 from xml.etree import ElementTree as ET
+
+from .docx_limits import preflight, XMLBudget, MAX_RELATIONSHIPS
+from . import opc
+from .limits import (ResourceLimit, bounded_read, check_paragraphs, MAX_FILE_BYTES,
+                     MAX_TEXT_BYTES, MAX_CHARS, MAX_LINES)
 
 from .findings import ERROR, NOTE, Finding, Paragraph
 from .normalize import normalize
@@ -27,7 +32,6 @@ NOT_CHECKED = "Not checked"
 TXT_BREAK_MODES = ("blank_line", "each_line")
 
 # Refuse to unpack suspiciously large XML parts (protects against zip bombs).
-MAX_XML_BYTES = 200 * 1024 * 1024
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
@@ -52,14 +56,10 @@ class ReadResult:
 
 def fingerprint(path: str) -> str:
     """SHA-256 of a file's current contents, or "" if it cannot be read."""
-    digest = hashlib.sha256()
     try:
-        with open(path, "rb") as fh:
-            for block in iter(lambda: fh.read(1 << 20), b""):
-                digest.update(block)
-    except OSError:
+        return bounded_read(path, collect=False)[1]
+    except (OSError, ResourceLimit):
         return ""
-    return digest.hexdigest()
 
 
 def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") -> ReadResult:
@@ -83,13 +83,17 @@ def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") 
         return fail(f"{display_name}: this is not a file ({path}).")
     try:
         # Read once: the fingerprint describes exactly the bytes that are parsed.
-        with open(path, "rb") as fh:
-            data = fh.read()
-        result.sha256, result.size = hashlib.sha256(data).hexdigest(), len(data)
+        data, result.sha256, result.size = bounded_read(
+            path, MAX_TEXT_BYTES if ext == ".txt" else MAX_FILE_BYTES)
         if ext == ".txt":
             _read_txt(data, display_name, txt_breaks, result)
         else:
             _read_docx(data, display_name, result)
+        if result.paragraphs is not None:
+            check_paragraphs(result.paragraphs)
+    except ResourceLimit as exc:
+        result.paragraphs = None
+        fail(str(exc))
     except OSError as exc:
         return fail(f"{display_name}: could not be opened ({exc.strerror or exc}).")
     except Exception as exc:  # e.g. corrupt compressed data: report, never crash or pass
@@ -122,6 +126,8 @@ def _read_txt(data: bytes, name: str, breaks: str, result: ReadResult) -> None:
             f"{name}: contains NUL characters; it is probably not a plain UTF-8 text file.",
             source=name))
         return
+    if len(text) > MAX_CHARS or text.count("\n") + text.count("\r") > MAX_LINES:
+        raise ResourceLimit("Text exceeds the character or line safety limit.")
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     paragraphs: list[Paragraph] = []
     pending: list[str] = []
@@ -221,7 +227,7 @@ REPORTED_REASONS = {
     "sym": "inserted symbol (ERROR)", "footnoteReference": "native footnote (ERROR)",
     "endnoteReference": "native endnote (ERROR)", "commentReference": "comment (not checked)",
     "drawing": "picture or drawing (not checked)", "pict": "picture or drawing (not checked)",
-    "object": "embedded object (not checked)", "contentPart": "ink or other content part (not checked)",
+    "object": "embedded object (not checked)", "contentPart": "ink or other content part (ERROR)",
     "ruby": "phonetic guide (its text is reported as omitted)",
     **{name: "automatic page-number or date text (ERROR)" for name in GENERATED_TEXT},
 }
@@ -261,6 +267,12 @@ def _qname(el: ET.Element) -> str:
     return tag
 
 
+def _local(elem: ET.Element) -> str:
+    """Local name without namespace (only for checks that also test the namespace)."""
+    tag = elem.tag if isinstance(elem.tag, str) else ""
+    return tag.rsplit("}", 1)[-1]
+
+
 def _has_text(el: ET.Element) -> bool:
     """True if the element contains any non-blank character data."""
     for sub in el.iter():
@@ -284,22 +296,13 @@ def _is_true(elem: ET.Element) -> bool:
 
 
 def _read_zip_xml(zf: zipfile.ZipFile, name: str) -> ET.Element | None:
-    try:
-        info = zf.getinfo(name)
-    except KeyError:
-        return None
-    if info.file_size > MAX_XML_BYTES:
-        raise ValueError(f"part {name} is too large to check safely")
-    return ET.fromstring(zf.read(info))
+    if not hasattr(zf, "_safety_budget"):
+        zf._safety_budget = XMLBudget(zf)
+    return zf._safety_budget.parse(zf, name)
 
 
 def _main_part_name(zf: zipfile.ZipFile) -> str:
-    rels = _read_zip_xml(zf, "_rels/.rels")
-    if rels is not None:
-        for rel in rels.iter("{%s}Relationship" % REL_NS):
-            if rel.get("Type", "").endswith("/officeDocument") and rel.get("TargetMode") != "External":
-                return posixpath.normpath(rel.get("Target", "").lstrip("/"))
-    return "word/document.xml"
+    return opc.main_part(lambda name: _read_zip_xml(zf, name))
 
 
 def _on(value: str | None) -> bool:
@@ -310,14 +313,19 @@ def _on(value: str | None) -> bool:
 def _relationships(zf: zipfile.ZipFile, part: str) -> list[ET.Element]:
     """The relationships of a package part ([] if it has none)."""
     folder = posixpath.dirname(part)
+    budget = zf._safety_budget
+    if part in budget.relationships:
+        return budget.relationships[part]
     rels = _read_zip_xml(zf, posixpath.join(folder, "_rels", posixpath.basename(part) + ".rels"))
-    return [] if rels is None else list(rels.iter("{%s}Relationship" % REL_NS))
+    result = opc.relationships(rels)
+    if len(result) > MAX_RELATIONSHIPS:
+        raise ResourceLimit("Too many document relationships.")
+    budget.relationships[part] = result
+    return result
 
 
 def _target(part: str, rel: ET.Element) -> str:
-    target = rel.get("Target", "")
-    folder = posixpath.dirname(part)
-    return posixpath.normpath(target.lstrip("/") if target.startswith("/") else posixpath.join(folder, target))
+    return opc.target(part, rel)
 
 
 def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str | None]:
@@ -331,9 +339,11 @@ def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str
     rels_name = posixpath.join(folder, "_rels", posixpath.basename(part) + ".rels")
     try:
         rels = _relationships(zf, part)
+    except ResourceLimit:
+        raise
     except Exception as exc:
         return None, f"its relationship list {rels_name} cannot be read ({exc})"
-    targets = [rel for rel in rels if rel.get("Type", "").endswith("/relationships/styles")]
+    targets = [rel for rel in rels if rel.get("Type") == opc.OFFICE_REL + "styles"]
     if not targets:
         stray = posixpath.join(folder, "styles.xml")
         if stray in zf.namelist():
@@ -348,10 +358,14 @@ def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str
     name = _target(part, rel)
     try:
         styles = _read_zip_xml(zf, name)
+    except ResourceLimit:
+        raise
     except Exception as exc:
         return None, f"its styles part {name} cannot be read ({exc})"
     if styles is None:
         return None, f"its styles part {name} is referenced but missing"
+    if styles.tag != _w("styles"):
+        return None, "its styles part has an unsupported root"
     return styles, None
 
 
@@ -363,32 +377,49 @@ def _header_footer_text(zf: zipfile.ZipFile, part: str) -> tuple[int, str, bool]
     count, first, unreadable = 0, "", False
     try:
         rels = _relationships(zf, part)
+    except ResourceLimit:
+        raise
     except Exception:
         return 0, "", True
+    seen = set()
     for rel in rels:
         kind = rel.get("Type", "")
-        if not kind.endswith(("/relationships/header", "/relationships/footer")):
+        if kind not in (opc.OFFICE_REL + "header", opc.OFFICE_REL + "footer"):
             continue
         if rel.get("TargetMode") == "External":
             unreadable = True
             continue
         try:
-            root = _read_zip_xml(zf, _target(part, rel))
+            target = _target(part, rel)
+            if target in seen:
+                continue
+            seen.add(target)
+            root = _read_zip_xml(zf, target)
+        except ResourceLimit:
+            raise
         except Exception:
             root = None
         if root is None:
             unreadable = True
             continue
+        if root.tag != _w("hdr" if kind.endswith("/header") else "ftr"):
+            unreadable = True
+            continue
         text = _literal_text(root)
-        if text:
+        visual = any(_local(e) in {"drawing", "pict", "object", "txbxContent", "sym", "ruby",
+                                  "subDoc", "contentPart", "altChunk", "oMath", "oMathPara"}
+                     or (not e.tag.startswith("{" + W + "}") and not e.tag.startswith("{" + MC + "}"))
+                     for e in root.iter())
+        if text or visual:
             count += 1
-            first = first or text
+            first = first or text or "non-text visual content"
     return count, first, unreadable
 
 
 def _literal_text(root: ET.Element) -> str:
-    """Text typed into a part, leaving out field results (page numbers, dates,
-    STYLEREF running heads ...), which Word generates rather than the author."""
+    """Suppress only recognized furniture fields; all others need review."""
+    if not _furniture_fields_only(root):
+        return "unsupported or malformed header/footer field content"
     in_simple = {id(t) for f in root.iter(_w("fldSimple")) for t in f.iter(_w("t"))}
     fields: list[bool] = []   # one entry per open complex field (True once past "separate")
     out = []
@@ -404,6 +435,55 @@ def _literal_text(root: ET.Element) -> str:
         elif el.tag == _w("t") and not fields and id(el) not in in_simple:
             out.append(el.text or "")
     return normalize(" ".join(out))
+
+
+def _furniture_fields_only(root: ET.Element) -> bool:
+    """Default-deny field instructions. Never evaluate or fetch field content.
+
+    Only PAGE/NUMPAGES/SECTIONPAGES and Heading 1-9 STYLEREF running heads
+    are furniture. Nested fields, unknown switches and malformed structures
+    remain explicitly unchecked, even if no cached text is present.
+    """
+    allowed = re.compile(r'(?:PAGE|NUMPAGES|SECTIONPAGES|STYLEREF\s+"Heading [1-9]")'
+                         r'(?:\s+\\\*\s+MERGEFORMAT)?', re.IGNORECASE)
+    simple_depth = 0
+    complex_code = None
+    separated = False
+    code = []
+    stack = [(root, False)]
+    while stack:
+        el, closing = stack.pop()
+        if closing:
+            if el.tag == _w("fldSimple"):
+                simple_depth -= 1
+            continue
+        stack.append((el, True))
+        stack.extend((child, False) for child in reversed(el))
+        if el.tag == _w("fldSimple"):
+            if simple_depth or complex_code is not None or not allowed.fullmatch(el.get(_w("instr"), "").strip()):
+                return False
+            simple_depth += 1
+        elif el.tag == _w("fldChar"):
+            if simple_depth:
+                return False
+            kind = el.get(_w("fldCharType"))
+            if kind == "begin" and complex_code is None:
+                complex_code, separated, code = True, False, []
+            elif kind == "separate" and complex_code is not None and not separated:
+                if not allowed.fullmatch("".join(code).strip()):
+                    return False
+                separated = True
+            elif kind == "end" and complex_code is not None and separated:
+                complex_code = None
+            else:
+                return False
+        elif el.tag == _w("instrText"):
+            if simple_depth or complex_code is None or separated:
+                return False
+            code.append(el.text or "")
+        elif el.tag == _w("t") and complex_code is not None and not separated:
+            return False
+    return complex_code is None
 
 
 SYMBOL_FONTS = {"symbol", "wingdings", "wingdings 2", "wingdings 3", "webdings", "zapf dingbats",
@@ -440,7 +520,8 @@ class _StyleInfo:
         self.defaults_numbered = False
         self.defaults_fonts: set[str] = set()
         self.table_style_risk = False
-        self._font_cache: dict[tuple, set[str]] = {}
+        self.records = {}
+        self.resolved = {}
         if styles is None:
             return
         dd = styles.find(_w("docDefaults"))
@@ -450,12 +531,26 @@ class _StyleInfo:
             self.defaults_hidden = v is not None and _is_true(v)
             n = dd.find(f"{_w('pPrDefault')}/{_w('pPr')}/{_w('numPr')}/{_w('numId')}")
             self.defaults_numbered = n is not None and n.get(_w("val"), "0") != "0"
-        for st in styles.findall(_w("style")):
+        entries = styles.findall(_w("style"))
+        if len(entries) > 1024:
+            raise ResourceLimit("Too many Word styles.")
+        for st in entries:
+            if sum(1 for _ in st.iter()) > 4096:
+                raise ResourceLimit("A Word style exceeds the complexity limit.")
             sid = st.get(_w("styleId"))
             kind = st.get(_w("type"), "paragraph")
             if not sid:
                 continue
-            self.by_type.setdefault(kind, {}).setdefault(sid, st)
+            if sid in self.by_type.setdefault(kind, {}):
+                raise ValueError("Duplicate Word style identity.")
+            self.by_type[kind][sid] = st
+            based = st.find(_w("basedOn"))
+            v = st.find(f"{_w('rPr')}/{_w('vanish')}")
+            n = st.find(f"{_w('pPr')}/{_w('numPr')}/{_w('numId')}")
+            self.records[kind, sid] = (based.get(_w("val")) if based is not None else None,
+                v is not None and _is_true(v),
+                n.get(_w("val"), "0") != "0" if n is not None else None,
+                frozenset(_symbol_fonts(st.find(f"{_w('rPr')}/{_w('rFonts')}"))))
             if _on(st.get(_w("default"))):
                 self.default.setdefault(kind, sid)
             if kind == "table":
@@ -465,48 +560,38 @@ class _StyleInfo:
                             el.tag == _w("numId") and el.get(_w("val"), "0") != "0"):
                         self.table_style_risk = True
 
-    def _chain(self, kind: str, sid: str | None) -> list[ET.Element]:
-        styles = self.by_type.get(kind, {})
-        if sid not in styles:
+    def _resolve(self, kind, sid):
+        if (kind, sid) not in self.records:
             sid = self.default.get(kind)
-        chain: list[ET.Element] = []
-        seen: set[str] = set()
-        while sid and sid in styles and sid not in seen:
+        key = (kind, sid)
+        if key in self.resolved:
+            return self.resolved[key]
+        hidden, numbered, fonts, seen = False, None, set(), set()
+        while sid and (kind, sid) in self.records and sid not in seen:
+            if len(seen) >= 64:
+                raise ResourceLimit("Style inheritance exceeds the safety limit.")
             seen.add(sid)
-            st = styles[sid]
-            chain.append(st)
-            based = st.find(_w("basedOn"))
-            sid = based.get(_w("val")) if based is not None else None
-        return chain
+            sid, vanish, number, symbols = self.records[kind, sid]
+            hidden |= vanish
+            if numbered is None:
+                numbered = number
+            fonts.update(symbols)
+        result = hidden, numbered, frozenset(fonts)
+        self.resolved[key] = result
+        return result
 
-    @staticmethod
-    def _sets_vanish(st: ET.Element) -> bool:
-        v = st.find(f"{_w('rPr')}/{_w('vanish')}")
-        return v is not None and _is_true(v)
+    def paragraph_hidden(self, pstyle):
+        return self.defaults_hidden or self._resolve("paragraph", pstyle)[0]
 
-    def paragraph_hidden(self, pstyle: str | None) -> bool:
-        return self.defaults_hidden or any(self._sets_vanish(st) for st in self._chain("paragraph", pstyle))
+    def character_hidden(self, rstyle):
+        return self._resolve("character", rstyle)[0]
 
-    def character_hidden(self, rstyle: str | None) -> bool:
-        return any(self._sets_vanish(st) for st in self._chain("character", rstyle))
+    def symbol_fonts(self, pstyle, rstyle):
+        return self.defaults_fonts | self._resolve("paragraph", pstyle)[2] | self._resolve("character", rstyle)[2]
 
-    def symbol_fonts(self, pstyle: str | None, rstyle: str | None) -> set[str]:
-        """Symbol fonts that the defaults or the styles in use may apply to a run
-        (conservative: any level naming a symbol font counts)."""
-        key = (pstyle, rstyle)
-        if key not in self._font_cache:
-            found = set(self.defaults_fonts)
-            for st in self._chain("paragraph", pstyle) + self._chain("character", rstyle):
-                found |= _symbol_fonts(st.find(f"{_w('rPr')}/{_w('rFonts')}"))
-            self._font_cache[key] = found
-        return self._font_cache[key]
-
-    def paragraph_numbered(self, pstyle: str | None) -> bool:
-        for st in self._chain("paragraph", pstyle):  # nearest numId wins; "0" = no numbering
-            n = st.find(f"{_w('pPr')}/{_w('numPr')}/{_w('numId')}")
-            if n is not None:
-                return n.get(_w("val"), "0") != "0"
-        return self.defaults_numbered
+    def paragraph_numbered(self, pstyle):
+        number = self._resolve("paragraph", pstyle)[1]
+        return self.defaults_numbered if number is None else number
 
 
 class _DocxExtractor:
@@ -718,7 +803,9 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
         result.findings.append(Finding(NOTE, NOT_CHECKED, f"{name}: {message}", source=name))
 
     try:
+        preflight(data)
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            zf._safety_budget = XMLBudget(zf)
             part = _main_part_name(zf)
             root = _read_zip_xml(zf, part)
             styles, styles_problem = _load_styles(zf, part)
@@ -727,6 +814,8 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
         error("Unreadable input", "is not a valid .docx file. It may be damaged, password-protected, "
               "or an older .doc file renamed to .docx.")
         return
+    except ResourceLimit:
+        raise
     except (ET.ParseError, ValueError, RuntimeError, NotImplementedError, EOFError) as exc:
         error("Unreadable input", f"could not be read as a Word document ({exc}).")
         return
@@ -736,6 +825,9 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
     if root.tag.startswith("{%s}" % STRICT_W):
         error("Unsupported document", "uses the 'Strict Open XML' format, which version 1 does not read. "
               "Save it from Word as a normal Word Document (.docx).")
+        return
+    if root.tag != _w("document") or len(root.findall(_w("body"))) != 1:
+        error("Unreadable input", "has an invalid or ambiguous Word document root/body.")
         return
     body = root.find(_w("body"))
     if body is None:
@@ -766,13 +858,15 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
                 key = "notes"
             elif local == "sym":
                 key = "sym"
-            elif local == "altChunk":
-                key = "altchunk"
             elif local == "subDoc":
                 key = "subdoc"
+            elif local == "contentPart":
+                key = "contentpart"
+            elif local == "altChunk":
+                key = "altchunk"
             elif local in GENERATED_TEXT:
                 key = "generated"
-            elif local in ("drawing", "pict", "object", "contentPart"):
+            elif local in ("drawing", "pict", "object"):
                 key = "image"
             elif local == "commentReference":
                 key = "comment"
@@ -808,6 +902,9 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
               "Their text is stored in separate files that were not checked, so this file cannot pass. "
               "In Word open View > Outline, click Show Document and Expand Subdocuments, select all, "
               "click Unlink, save a copy as a normal .docx, and check that copy.")
+    if counts.get("contentpart"):
+        error("Unsupported content", f"contains {counts['contentpart']} content part(s) (for example ink "
+              "drawn with a pen) stored in a separate part of the file; that material is not checked.")
     if counts.get("altchunk"):
         error("Unsupported content", "contains an embedded document (altChunk) that is not checked.")
     if counts.get("math"):
@@ -818,7 +915,7 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
         uncovered(f"contains {counts['image']} picture(s), drawing(s), chart(s) or embedded object(s); "
              "they are not checked, including any text inside them (e.g. SmartArt or chart labels).")
     if hf_count:
-        uncovered(f"has {hf_count} header/footer part(s) containing text (e.g. \"{_excerpt(hf_text, 50)}\"); "
+        uncovered(f"has {hf_count} header/footer part(s) containing text or visual content (e.g. \"{_excerpt(hf_text, 50)}\"); "
              "headers and footers are not checked.")
     elif hf_unreadable:
         uncovered("has header/footer parts that could not be inspected; headers and footers are not checked.")

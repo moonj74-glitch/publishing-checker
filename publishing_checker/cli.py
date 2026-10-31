@@ -6,6 +6,7 @@ import argparse
 import sys
 
 from . import __version__
+from .presentation import safe_text
 
 USAGE_EXIT = 2
 
@@ -66,13 +67,14 @@ def main(argv: list[str] | None = None) -> int:
         changed = changed_inputs(result)
         if changed:
             print("REPORT NOT SAVED: these input files changed after they were checked: "
-                  + ", ".join(rec.display for rec in changed) + ". Run the check again.", file=sys.stderr)
+                  + ", ".join(safe_text(rec.display) for rec in changed) + ". Run the check again.", file=sys.stderr)
             return USAGE_EXIT
         try:
             written = save_report(text, args.save_report, result.protected_paths(),
-                                  overwrite=args.overwrite_report, inputs_known=result.inputs_known)
+                                  overwrite=args.overwrite_report, inputs_known=result.inputs_known,
+                                  expected_inputs=tuple((r.path, r.sha256) for r in result.inputs))
         except ReportSaveError as exc:
-            print(f"REPORT NOT SAVED: {exc}", file=sys.stderr)
+            print(f"REPORT NOT SAVED: {safe_text(str(exc))}", file=sys.stderr)
             return USAGE_EXIT
-        print(f"Report saved to: {written}", file=sys.stderr)
+        print(f"Report saved to: {safe_text(written)}", file=sys.stderr)
     return result.exit_code

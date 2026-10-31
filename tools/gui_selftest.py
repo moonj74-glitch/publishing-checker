@@ -60,19 +60,20 @@ class Dialogs:
 
     def __init__(self):
         self.save_answer = ""
-        self.errors, self.infos, self.warnings = [], [], []
+        self.errors, self.infos, self.warnings, self.confirmations = [], [], [], []
 
     def install(self):
         self._saved = (filedialog.asksaveasfilename, messagebox.showerror,
-                       messagebox.showinfo, messagebox.showwarning)
+                       messagebox.showinfo, messagebox.showwarning, messagebox.askyesno)
         filedialog.asksaveasfilename = lambda **kw: self.save_answer
         messagebox.showerror = lambda title, msg, **kw: self.errors.append(msg)
         messagebox.showinfo = lambda title, msg, **kw: self.infos.append(msg)
         messagebox.showwarning = lambda title, msg, **kw: self.warnings.append(msg)
+        messagebox.askyesno = lambda title, msg, **kw: self.confirmations.append(msg) or True
 
     def restore(self):
         (filedialog.asksaveasfilename, messagebox.showerror,
-         messagebox.showinfo, messagebox.showwarning) = self._saved
+         messagebox.showinfo, messagebox.showwarning, messagebox.askyesno) = self._saved
 
 
 def new_window():

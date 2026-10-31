@@ -204,8 +204,9 @@ INPUTS CHECKED section, and the per-chapter overview says "text matches" instead
 *Changed in 1.3.1:* Word files whose only "unchecked" content was a page-number footer, a symbol
 font defined but not applied to any text, or a picture counted twice now give a plain `PASS`
 instead of `PASS (LIMITED COVERAGE)`, and pictures/text boxes are no longer counted twice.
-*Changed in 1.3.2:* a Word file with a **linked subdocument** (a master document) now gives
-`RESULT: ERROR` (exit 2) instead of `RESULT: PASS`, and Word content the checker does not recognise
+*Changed in 1.3.2:* a Word file with a **linked subdocument** (a master document) or a content part
+(for example pen ink) now gives `RESULT: ERROR` (exit 2) instead of `RESULT: PASS`, a file over the
+safety limits below gives `RESULT: ERROR`, and Word content the checker does not recognise
 now gives `RESULT: PASS (LIMITED COVERAGE)` (still exit 0) instead of `RESULT: PASS`. Ordinary
 Word files keep their previous results. Exit status 0 means *either* kind of PASS; a caller that
 needs complete coverage must also require the last line to be exactly `RESULT: PASS`.
@@ -234,8 +235,8 @@ the check** (their SHA-256 fingerprints are listed in the report's INPUTS CHECKE
 A PASS does **not** establish:
 
 - that the manifest lists the right, approved versions of the chapters (the manifest is trusted);
-- that the files are still the same now: a file edited after the check is not covered, and saving
-  that report is refused;
+- that the files are still the same now: the report identifies the checked bytes;
+  saving refuses detected hash changes, but the report is not a live certificate;
 - anything about content that is not read: headers and footers, comments, pictures, drawings,
   charts, SmartArt and embedded objects, including text inside them;
 - formatting or layout: bold/italics, fonts (text in a symbol font such as Wingdings is compared
@@ -259,6 +260,7 @@ any other paragraph.
   (as `-`). **Tables** are included in reading order, row by row and cell by cell, and a NOTE says so.
 - **ERROR (cannot pass)** in a `.docx`: tracked changes (accept or reject them first), hidden text,
   text boxes/shapes with text, native footnotes/endnotes, linked subdocuments (master documents),
+  content parts (for example pen ink),
   equations, Insert-Symbol characters, automatic list/heading numbering, embedded documents,
   automatic page/date text, and any other Word text stored where the reader does not look. Hidden
   text and numbering are detected whether they are applied directly or come from styles: document
@@ -267,7 +269,7 @@ any other paragraph.
   cautious, so a style that switches hidden text on and then off again is still reported.
 - **Not checked** (the result becomes PASS (LIMITED COVERAGE) and lists it under "Not covered by this PASS"):
   pictures, drawings, charts and embedded objects (including any text in them); headers and footers
-  that contain typed text (a header or footer holding only automatic fields such as page numbers
+  that contain typed text or unrecognized fields (a header or footer holding only recognized page-number
   is not reported, because that text is generated, not written); comments; and symbol fonts that
   are applied to text (directly, through a style in use, or through the document defaults; a
   symbol-font style that no text uses is not reported). Informational notes also mark tables
@@ -290,12 +292,12 @@ By default nothing is written: the report is only shown. A report is saved only 
 
 - it must be a `.txt` file;
 - an existing file is never replaced unless you explicitly allow it (`--overwrite-report`, or
-  confirming the replace question in the save dialog). A replacement is written to a temporary
+  confirming the application's replacement question after Save As). A replacement is written to a temporary
   file first and then swapped in, so a failed save (disk full, drive removed) leaves the old
   report intact; a failed new save leaves no partial file;
 - the manifest, the approved sources and the manuscript can **never** be replaced, even with
   permission (also checked through links and alternative spellings of the same path);
-- if any input file changed after it was checked (its SHA-256 fingerprint differs), the report is
+- if save-time SHA-256 verification detects an input changed after the check, the report is
   **not saved**: run the check again. The window also notices edited inputs within a few seconds
   (by size and modification time) and disables **Save report...**.
 
@@ -368,8 +370,8 @@ files, closing mid-check, Unicode and long paths, cloud-storage files) is in `WI
 
 1. Double-click `Run Example Check.bat`: expect PASS (exit 0), then DIFFERENCES with 4 findings.
 2. In Command Prompt: `py -3 -B -m unittest discover -s tests -t .` (or `python` instead of
-   `py -3`): expect OK, with skips only for the missing-Tkinter test, the Unix file-permission
-   test and (without Developer Mode) symbolic links.
+   `py -3`): expect OK, with skips only for the missing-Tkinter test, the two Unix-only tests
+   and (without Developer Mode) symbolic links.
 3. `py -3 -B tools\gui_selftest.py`: expect "9 passed, 0 failed".
 4. Double-click `Start Publishing Checker.bat`. Check the example: Browse to `example\manifest.json`
    and `example\assembled_clean.docx`, click Run check, select some report text and press Ctrl+C
@@ -416,3 +418,107 @@ files, closing mid-check, Unicode and long paths, cloud-storage files) is in `WI
 | `WINDOWS-CHECKLIST.md` | Click-by-click Windows verification steps for a release candidate. |
 | `CLAUDE.md` | Project status, scope, commands and evidence for maintainers (and AI assistants). |
 | `Start Publishing Checker.bat`, `Run Example Check.bat` | Double-click launchers for Windows. |
+
+
+## Security limits (1.3.2)
+
+Report values display control and directional-formatting characters as visible
+Unicode escapes. This applies to the console, window report and saved report;
+comparison still uses the original normalized text, never the escaped display.
+GUI error, success and confirmation messages apply the same display protection.
+
+Inputs must be regular files. The reader checks size before allocation and also
+bounds bytes actually read, including files that grow during the read. Limits:
+32 MiB per DOCX, 8 MiB per TXT, 1 MiB manifest, 256 chapters; 4 million text
+characters and 30,000 paragraphs per document; 64 MiB, 8 million characters and
+60,000 paragraphs across a check. An exceeded input limit is ERROR, never PASS.
+
+DOCX ZIP directories are checked before indexing: at most 1,024 members and a
+2 MiB central directory. Duplicate names, ZIP64/multi-disk archives, inconsistent
+metadata, expansion over 64 MiB, or compression ratios over 200:1 are rejected.
+Consumed XML is limited to 16 MiB total, 200,000 nodes, 8 million text characters
+and depth 64. Individual parts are capped at 12 MiB (styles.xml: 2 MiB;
+relationships: 256 KiB). DTD/entity declarations are rejected. Parsed parts and
+relationship lists are cached; repeated header/footer targets are inspected once.
+Oversized headers/styles cannot silently become a limited-coverage PASS.
+Word style properties are parsed once into compact records, and inherited values
+are cached by the effective style. Each style is limited to 4,096 XML elements.
+
+The reader requires one exact supported internal Word main-part relationship,
+the matching content type, and a single correctly named document/body root.
+Nested, duplicate, spoofed and ambiguous relationships fail closed. Linked
+subdocuments and content parts produce ERROR; graphical header/footer content
+produces LIMITED COVERAGE even without literal text.
+
+Detailed comparison shares a finite work budget and a 15-second diagnostic
+deadline, with a preflight bound on each sequence comparison and paragraph token
+analysis. When that budget is reached, partial diagnostics are discarded and the
+complete ordered text is compared exactly. Differences still give DIFFERENCES;
+identical text can pass. The report identifies the omitted chapter diagnostics.
+The deadline is checked between bounded operations, not a hard process timeout.
+
+Report saving requires a private destination directory and uses pinned directory
+handles and relative file operations on Windows and supported Linux filesystems. Replacing an existing
+report remains explicit; the final rename is atomic, but is not an atomic
+compare-and-swap of the destination identity.
+Parent replacement cannot redirect writes into a different directory. Symlink /
+junction / other reparse components and Windows device/stream names are refused;
+Windows network/device paths are not supported for saving. If safe handles cannot
+be established, saving fails without an unsafe fallback. If a folder is renamed
+concurrently, operations remain in the originally opened directory. Use a stable
+folder to ensure that the returned path still names the report afterwards.
+GUI replacement consent is explicit and bound to the observed target identity,
+size and modification time; detected target changes are rejected before replacement.
+Windows overwrite checks owner, group, DACL and integrity label before writing
+and again before replacement. File-specific permissions that a new file would
+not preserve, and EFS-encrypted targets, are refused: use a new report name.
+POSIX overwrite preserves owner/group/mode and refuses extended metadata it
+cannot preserve. Source files reached through links cannot be save targets.
+
+Hostile shared destinations are refused. On supported Linux filesystems the directory and existing
+report must belong to the current user, must not grant group/other write access,
+and must have no extended permissions that the checker cannot preserve. Saving
+supports ext2/3/4, XFS, Btrfs and tmpfs, whose native Linux ACLs are exposed through
+the checked xattr interface. Other POSIX systems and unknown/network/FUSE/stacked
+filesystems are refused because their ACL models have not been established.
+Reading/checking inputs does not depend on this output-filesystem restriction. Windows
+requires the owner and effective mutation rights to be restricted to the current
+account, SYSTEM and administrators; unfamiliar permission structures fail closed.
+These identities are trusted. Concurrent malicious changes by the same account,
+an administrator or software running as that account are outside the safety
+boundary. Do not save into a folder actively rearranged by another program.
+The written file handle stays open through publication. Windows denies other
+write/delete opens and renames through that original handle; POSIX verifies its
+identity before rename. POSIX metadata opens are nonblocking and regular-file-only.
+
+Both interfaces pass the exact checked input hashes into the shared save operation.
+New reports, as well as replacements, are written under an unpublished temporary
+name. The saver revalidates inputs before writing and before publication; detected
+changes remove the temporary file and preserve any original report. Windows holds
+input files against write/delete opens and their ancestor directories against
+renaming through publication. On Linux verification is point-in-time and cannot
+stop unrelated writers: use stable inputs. Reports record the checked hashes,
+and do not certify that the files remain unchanged after publication.
+
+DOCX accepts only stored or DEFLATE members. Other compression methods, including
+LZMA and BZIP2, are refused before decoder construction; output-size budgets alone
+do not constrain every decoder's internal allocation.
+
+The window rechecks input hashes around its watcher baseline before accepting a
+worker result. Selected paths have escaped read-only displays; raw paths remain
+unchanged for file access. Unsafe basenames receive a neutral report-name
+suggestion. Header/footer fields default to limited coverage; only PAGE,
+NUMPAGES, SECTIONPAGES and STYLEREF "Heading 1" through "Heading 9" (optionally
+with the MERGEFORMAT switch) are excluded as generated furniture. Their cached
+contents are not independently verified. Nested/malformed fields are unchecked,
+and no field instruction is executed or external content fetched.
+
+Verification for this security revision: Python 3.14.7 on Windows, 271 tests run,
+267 passed and 4 platform skips (two POSIX cases, unavailable symlink creation,
+and the missing-Tkinter case). The suite includes actual Windows parent-directory
+substitution, junction rejection, and a real restrictive DACL on a synthetic
+file, shared-directory refusal, and blocked write/delete/rename attempts against
+the original report handle. Encryption refusal uses a simulated encrypted-file flag. GUI wiring uses
+stand-ins; this is not a
+claim of visual testing or native Save As dialog testing. POSIX handle operations
+have dedicated tests but were not executed on this Windows host.

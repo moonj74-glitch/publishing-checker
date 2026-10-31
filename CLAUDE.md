@@ -40,7 +40,9 @@ verification steps are in `WINDOWS-CHECKLIST.md`.
 | `publishing_checker/compare.py` | Paragraph alignment (exact DP up to 250,000 cells, banded beyond) and change descriptions. Similarity only chooses what to show; it never decides PASS. |
 | `publishing_checker/check.py` | Orchestration, statuses, exit codes, input fingerprints (`InputRecord`, `changed_inputs`), the final whole-text guard. |
 | `publishing_checker/report.py` | Report text (headline, INPUTS CHECKED, overview, findings, last line). |
-| `publishing_checker/saving.py` | Safe saving. |
+| `publishing_checker/saving.py`, `safe_directory.py`, `windows_directory.py` | Safe saving: private destination folders, pinned directory handles, atomic publication, inputs re-verified before writing and before publication. |
+| `publishing_checker/limits.py`, `docx_limits.py`, `work_budget.py`, `opc.py` | Resource limits (file sizes, characters, paragraphs, ZIP and XML budgets, a bounded diagnostic work budget) and strict Word package validation. An exceeded limit is ERROR, never PASS. |
+| `publishing_checker/presentation.py` | Shows control and direction-formatting characters as visible escapes in reports and messages (display only). |
 | `publishing_checker/cli.py`, `gui.py` | Command line and window (worker thread + queue polled with `root.after`; timers cancelled on close; 2-second input watcher; saving re-checks SHA-256). |
 | `tools/gui_selftest.py` | Drives the real window (9 items). `tools/benchmark.py` times and verifies. `tools/make_example.py` rebuilds the example `.docx` files. |
 
@@ -54,7 +56,8 @@ the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KN
 |---|---|---|
 | 1.0.0 | PR #1, `main` `fcc278a` | Verified on Windows (Python 3.14.7 / Tk 9.0): 87 and later 110 tests passed with 2 expected skips; real window exercised; launcher fallback to `python` worked. |
 | 1.1.0 - 1.3.1 | PRs #2-#4, `main` `54f29f5` | Linux evidence only. |
-| **1.3.2** | PR #5 from branch `claude/brave-wozniak-fl6puf` (ready for review, not merged) | Release candidate, waiting for Windows verification. |
+| 1.3.2 security revision | pushed directly to `main` (`c8eb674`..`c9727b6`, 2026-10-23) | Resource limits, package validation, hardened saving. README records Windows Python 3.14.7: 271 tests, 267 passed, 4 platform skips. |
+| **1.3.2 combined** | PR #5 from branch `claude/brave-wozniak-fl6puf`, with `main` merged in (ready for review, not merged) | Unrecognised-content fix on top of the security revision. Release candidate, waiting for Windows verification. |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session
 type (HTTP 403), and publication must follow Windows verification of the exact candidate anyway.
@@ -71,8 +74,9 @@ Fixes a false PASS on unsupported Word content found in 1.3.1:
 - Unrecognised elements without `w:t` text (for example `w:contentPart`, newer Word elements, or
   elements from another namespace) were ignored. They are now named with their position
   ("in a paragraph", "in a table row", "in a content control between paragraphs", ...) and whether
-  they contain text, and the result becomes PASS (LIMITED COVERAGE). `w:contentPart` counts as a
-  picture/object. Foreign elements named `p`, `r` or `t` are no longer read as Word paragraphs,
+  they contain text, and the result becomes PASS (LIMITED COVERAGE). `w:contentPart` (pen ink and
+  similar) is an ERROR, as the security revision on `main` decided. Foreign elements named `p`, `r`
+  or `t` are no longer read as Word paragraphs,
   runs or text. An unknown wrapper is reported even when it contains a recognised Word child; Word
   text inside it stays the "Omitted text" ERROR.
 - Traversal covers the body, paragraphs, runs, tables, rows, cells, content controls, custom XML

@@ -9,6 +9,7 @@ from .compare import Comparer, Unit, consistency_guard, excerpt, whole_text_chec
 from .findings import DIFFERENCE, ERROR, Finding
 from .manifest import Manifest, load_manifest
 from .readers import NOT_CHECKED, fingerprint, read_document
+from .limits import InputBudget, ResourceLimit
 
 PASS = "PASS"
 PASS_LIMITED = "PASS (LIMITED COVERAGE)"   # text matches; some content in the files was not checked
@@ -91,7 +92,11 @@ def run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
     """Run the check. Every input is read once and fingerprinted (SHA-256);
     if any input's contents differ by the end of the check, the result is an
     ERROR, because the files may have been read in an inconsistent state."""
-    result = _run_check(os.path.abspath(manifest_path), os.path.abspath(manuscript_path))
+    try:
+        result = _run_check(os.path.abspath(manifest_path), os.path.abspath(manuscript_path))
+    except ResourceLimit as exc:
+        return CheckResult(manifest_path, manuscript_path, None,
+                           [Finding(ERROR, "Input safety limit", str(exc))])
     changed = changed_inputs(result)
     if changed:
         result.findings.append(Finding(ERROR, "Input changed during the check",
@@ -113,13 +118,20 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
         return result
     _record(result, "Manifest", manifest_path, os.path.basename(manifest_path), manifest.size, manifest.sha256)
 
+    budget = InputBudget(bytes=manifest.size)
+
+    def read_input(path, display, mode):
+        r = read_document(path, display, mode)
+        budget.add(r.size, r.paragraphs)
+        return r
+
     headings = {c.heading for c in manifest.chapters}
     units: list[Unit] = []
     fatal = False
 
     front_body = []
     if manifest.front_matter_path:
-        r = read_document(manifest.front_matter_path, manifest.front_matter_source, manifest.txt_paragraph_breaks)
+        r = read_input(manifest.front_matter_path, manifest.front_matter_source, manifest.txt_paragraph_breaks)
         _record(result, "Front matter", manifest.front_matter_path, manifest.front_matter_source, r.size, r.sha256)
         for f in r.findings:
             f.chapter_numbers = [0]
@@ -135,7 +147,7 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
     for ch in manifest.chapters:
         label = f'"{ch.heading}" (manifest entry {ch.number})'
         result.sources.append((ch.number, ch.heading, ch.source, ch.protected))
-        r = read_document(ch.path, ch.source, manifest.txt_paragraph_breaks)
+        r = read_input(ch.path, ch.source, manifest.txt_paragraph_breaks)
         _record(result, f"Chapter {ch.number} source", ch.path, ch.source, r.size, r.sha256)
         for f in r.findings:
             f.chapter_numbers = [ch.number]
@@ -174,7 +186,7 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
         fatal = True
 
     name = os.path.basename(manuscript_path)
-    m = read_document(manuscript_path, name, manifest.txt_paragraph_breaks)
+    m = read_input(manuscript_path, name, manifest.txt_paragraph_breaks)
     _record(result, "Manuscript", manuscript_path, name, m.size, m.sha256)
     for f in m.findings:  # readers label the file as a source; this one is the manuscript
         f.manuscript, f.source = f.source, ""
@@ -227,7 +239,7 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
 
     result.findings += Comparer(units, actual, name, search_from).run()
     result.compared = True
-    result.detailed = True
+    result.detailed = not any(f.kind == "Comparison detail limit" for f in result.findings)
     guard = consistency_guard(units, actual, result.findings)
     if guard:
         result.findings.append(guard)
