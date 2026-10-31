@@ -10,8 +10,9 @@ reports:
 - any change inside chapters you mark as **protected**;
 - inputs it cannot read completely (for example Word tracked changes), as an **ERROR**, never as a pass.
 
-It never edits, renames or moves your files. It runs entirely on your computer: no internet, no AI
-service, no cost per check. It needs only Python (standard library, nothing extra to install).
+It never edits, renames or moves your files, and it writes only when you save a report or a
+manifest. It runs entirely on your computer: no internet, no AI service, no cost per check. It
+needs only Python (standard library, nothing extra to install).
 
 > The checker compares **main-body text only**. A PASS does not certify formatting, factual
 > accuracy, that you listed the right source versions, or that the book is ready to publish.
@@ -38,7 +39,8 @@ installation works.
 ## 2. Try the example first
 
 Double-click **`Run Example Check.bat`**. It checks two artificial manuscripts against the example
-approved chapters and shows the reports in a window (nothing is saved):
+approved chapters and shows the reports in a window (nothing is saved). In the checker window,
+**Help > Try the example** loads the same example:
 
 - `example\assembled_clean.docx` gives **PASS**;
 - `example\assembled_with_problems.txt` gives **DIFFERENCES**: a duplicated paragraph, a changed
@@ -79,14 +81,43 @@ In the window you can select report text and copy it with **Ctrl+C**.
 ## 3. Check your own book
 
 1. Put the approved chapter files in a folder (one file per chapter, `.docx` or `.txt`).
-2. Write a **manifest** (next section) that lists them in order. Only files listed in the manifest
-   count as approved: the checker never guesses from file names, dates or words like "FINAL".
-3. Double-click **`Start Publishing Checker.bat`**, choose the manifest and the assembled
-   manuscript with the **Browse...** buttons, click **Run check** and read the report. The window
-   stays usable while it checks (a very long, heavily changed book can take a minute); if you
-   change a file choice during a check, run it again before saving.
-4. To keep the report, click **Save report...**. It suggests a name next to the manuscript
-   (e.g. `My Book - check report.txt`); you can change it.
+2. Double-click **`Start Publishing Checker.bat`** and make a **manifest**, the list of approved
+   chapter files in order: click **New...** next to the manifest box (the manifest editor, below).
+   Only files listed in the manifest count as approved: the checker never guesses from file names,
+   dates or words like "FINAL". (You can also write the manifest by hand: next section.)
+3. Choose the assembled manuscript with **Browse...**, click **Run check** (or press **F5**) and
+   read the result. The window stays usable while it checks (a very long, heavily changed book can
+   take a minute); if you change a file choice during a check, run it again before saving.
+4. To keep the report, click **Save report...** (**Ctrl+S**). It suggests a name next to the
+   manuscript (e.g. `My Book - check report.txt`); you can change it. **Copy report** puts the
+   whole report on the clipboard, for example to paste into an e-mail.
+
+**The window.** A coloured banner gives the result at a glance: green PASS, amber PASS (LIMITED
+COVERAGE), orange DIFFERENCES FOUND, red CHECK INCOMPLETE, and grey "Out of date" as soon as a
+checked file changes. The panel on the left lists the chapters (with a tick or a cross) and every
+error, difference and note; click one to jump to it in the report. In the report, `[[ ]]` marks
+what differs: green in the approved text (Expected), red in the manuscript (Actual). **Ctrl+F**
+finds text in the report (**F3** for the next match), **Ctrl++** and **Ctrl+-** change the text
+size, and **Help > How to check a book** is a one-page guide. All of this only presents the
+report: the result itself is decided exactly as on the command line.
+
+**The manifest editor** (**New...** or **Edit...** next to the manifest box, also in the File
+menu) makes the manifest without typing any code:
+
+- **Add chapter files...** picks the approved files; they are put in natural order (chapter 2
+  before chapter 10). **Move up**/**Move down** and **Remove** fix the order.
+- Say whether the chapter files contain only the chapter text (you type each heading) or start
+  with their heading. Click a chapter to type its heading exactly as it appears in the manuscript,
+  and tick **Protected** for chapters that must not change at all.
+- Headings can be filled in for you: from each file's first paragraph, or, if a manuscript is
+  chosen in the main window, from the manuscript paragraph just before each chapter's first
+  approved paragraph. Filled-in headings are shown in amber. Because the manifest defines what is
+  approved, the editor asks you to confirm that you compared headings copied from the manuscript
+  with your approved list before it saves them.
+- It explains anything that would make the manifest invalid (a missing heading, the same heading
+  twice, the same file twice, a missing file) before you save. **Save manifest...** writes
+  `manifest.json` with paths relative to it, never over a chapter file or the manuscript, and
+  replaces an existing manifest only after you confirm. The new manifest is selected for checking.
 
 **Command line** (works without a window, e.g. in PowerShell from the project folder):
 
@@ -99,7 +130,8 @@ py -3 -m publishing_checker path\to\manifest.json path\to\manuscript.docx --save
 
 ## 4. Manifest format
 
-A manifest is a small UTF-8 JSON text file (edit it with Notepad). Source paths are **relative to the
+The manifest editor writes this file for you. To write or edit it by hand:
+a manifest is a small UTF-8 JSON text file (edit it with Notepad). Source paths are **relative to the
 folder containing the manifest**. Write them with **forward slashes**, e.g. `"sources/chapter01.txt"`:
 in a JSON file a single backslash `\` starts a special code, so `"sources\chapter01.txt"` is an error
 (the checker explains this if it happens; doubled backslashes `\\` also work). Copy
@@ -210,6 +242,10 @@ safety limits below gives `RESULT: ERROR`, and Word content the checker does not
 now gives `RESULT: PASS (LIMITED COVERAGE)` (still exit 0) instead of `RESULT: PASS`. Ordinary
 Word files keep their previous results. Exit status 0 means *either* kind of PASS; a caller that
 needs complete coverage must also require the last line to be exactly `RESULT: PASS`.
+*Changed in 1.4.0:* exit statuses, result lines and report contents are unchanged. Long or
+illustrated Word files that the first 1.3.2 safety limits refused with `RESULT: ERROR` are now
+checked normally (see Security limits). The window and the manifest editor are new; they
+present and prepare checks, and decide nothing themselves.
 
 ### What a PASS proves, and what it does not
 
@@ -301,6 +337,10 @@ By default nothing is written: the report is only shown. A report is saved only 
   **not saved**: run the check again. The window also notices edited inputs within a few seconds
   (by size and modification time) and disables **Save report...**.
 
+A manifest saved by the manifest editor goes through the same save procedure (`.json` instead of
+`.txt`): it is never written over a chapter file, the front matter or the selected manuscript, and
+an existing manifest is replaced only after you confirm.
+
 ## 9. Running the tests
 
 From the project folder:
@@ -316,16 +356,21 @@ front matter, TXT vs DOCX and DOCX vs DOCX, each unsupported DOCX feature, inval
 files, report-saving safety, exit codes, the example folder, the chapter overview, contents pages,
 speed on fully edited chapters, manifest path hints, the window's logic (with a stand-in for
 Tkinter), paragraph pairing against exhaustive and unbanded reference solutions, input files
-changed during or after a check, the qualified PASS wording, an audit of every route to PASS, and
+changed during or after a check, the qualified PASS wording, an audit of every route to PASS,
 Word content the reader does not recognise (linked subdocuments, unknown and foreign-namespace
-elements at every position, including tables and content controls).
+elements at every position, including tables and content controls), the security limits (each
+one lowered to show it is enforced, and realistic long and illustrated books that must fit),
+the window's banner, navigator and colour marks, and the manifest editor's logic.
 `python tools/make_example.py` regenerates the example `.docx` files.
 
 **Real-window test.** `py -3 -B tools\gui_selftest.py` (Windows) or `python3 -B tools/gui_selftest.py`
-opens the actual window and drives it automatically. It covers invalid then valid input,
+opens the actual window and drives it automatically (12 items). It covers invalid then valid input,
 responsiveness during a 3-second check, Ctrl+C copying, saving, cancelling, overwriting and refusing
 to overwrite an input, input files edited after and during a check, changing the selected file
-mid-check, and closing the window mid-check. It uses artificial files in a temporary folder whose
+mid-check, closing the window mid-check, the navigator and the exact position of the colour marks
+(with an emoji, which Tk 8.6 and Tk 9 count differently), find, Copy report and text size, and the
+manifest editor from adding files to a saved manifest that passes. It uses artificial files in a
+temporary folder whose
 path has spaces and non-ASCII characters. It prints PASS/FAIL per item and exits 0 only if all
 pass. It cannot judge how the window looks or click the native file dialogs (it supplies their
 answers itself).
@@ -353,18 +398,20 @@ September 27, 2026, on Windows with Python 3.14.7 / Tk 9.0:
 The expanded 110-test suite was also verified on Windows: 108 passed and the same 2 expected tests
 were skipped.
 
-These Windows results are for version 1.0.0. Versions 1.1.0 to 1.3.2 have **not yet been verified
-on Windows**. That covers the launchers, the real window with its background check, the native file
-dialogs, and Windows paths.
+These Windows results are for version 1.0.0. The automated tests of the 1.3.2 security revision
+were also run on Windows (see Security limits below). Versions 1.1.0 to 1.4.0 have **not yet been
+verified on Windows by hand**: the launchers, the real window with its background check, the
+manifest editor, the native file dialogs, and Windows paths.
 
-For version 1.3.2 the real window was tested on **Linux** with `tools/gui_selftest.py` on a virtual
-display, with both Tk generations: Python 3.12.3 with Tk 8.6.14, and Python 3.14.8 with Tk 9.0.4
-(the Tk generation of current Windows Python installers). All 9 items passed on both, and the
-longest pause of the window during a 3-second check was about 25-30 ms. This is evidence for the
+For version 1.4.0 the real window was tested on **Linux** with `tools/gui_selftest.py` on a virtual
+display, with both Tk generations: Python 3.12.3 with Tk 8.6.14, and Python 3.14.6 with Tk 9.0.3
+(the Tk generation of current Windows Python installers). All 12 items passed on both, and the
+longest pause of the window during a 3-second check was about 25 ms. This is evidence for the
 window logic, not for Windows.
 
 A click-by-click Windows checklist (launchers, tests, native dialogs, clipboard, saving, changed
-files, closing mid-check, Unicode and long paths, cloud-storage files) is in `WINDOWS-CHECKLIST.md`.
+files, closing mid-check, Unicode and long paths, cloud-storage files, the manifest editor) is in
+`WINDOWS-CHECKLIST.md`.
 
 **To verify on Windows** (about five minutes), in the extracted folder:
 
@@ -372,7 +419,7 @@ files, closing mid-check, Unicode and long paths, cloud-storage files) is in `WI
 2. In Command Prompt: `py -3 -B -m unittest discover -s tests -t .` (or `python` instead of
    `py -3`): expect OK, with skips only for the missing-Tkinter test, the two Unix-only tests
    and (without Developer Mode) symbolic links.
-3. `py -3 -B tools\gui_selftest.py`: expect "9 passed, 0 failed".
+3. `py -3 -B tools\gui_selftest.py`: expect "12 passed, 0 failed".
 4. Double-click `Start Publishing Checker.bat`. Check the example: Browse to `example\manifest.json`
    and `example\assembled_clean.docx`, click Run check, select some report text and press Ctrl+C
    (paste it into Notepad), click Save report..., Cancel, Save again, confirm that the native
@@ -409,7 +456,7 @@ files, closing mid-check, Unicode and long paths, cloud-storage files) is in `WI
 
 | Path | Purpose |
 |---|---|
-| `publishing_checker/` | The program (`readers.py`, `manifest.py`, `compare.py`, `check.py`, `report.py`, `saving.py`, `cli.py`, `gui.py`). |
+| `publishing_checker/` | The program: reading (`readers.py`, `opc.py`), limits (`limits.py`, `docx_limits.py`, `work_budget.py`), the manifest (`manifest.py`), comparison (`compare.py`, `check.py`), the report (`report.py`, `presentation.py`), saving (`saving.py`, `safe_directory.py`, `windows_directory.py`), the command line (`cli.py`) and the window (`gui.py`, `report_view.py`, `manifest_editor.py`, `manifest_builder.py`). |
 | `example/` | Artificial example: manifest, approved sources, a clean and a problem manuscript. |
 | `tests/` | Automated tests and a tiny `.docx` builder for artificial test files. |
 | `tools/make_example.py` | Regenerates the example `.docx` files. |
@@ -420,7 +467,7 @@ files, closing mid-check, Unicode and long paths, cloud-storage files) is in `WI
 | `Start Publishing Checker.bat`, `Run Example Check.bat` | Double-click launchers for Windows. |
 
 
-## Security limits (1.3.2)
+## Security limits (1.3.2, revised in 1.4.0)
 
 Report values display control and directional-formatting characters as visible
 Unicode escapes. This applies to the console, window report and saved report;

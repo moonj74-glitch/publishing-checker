@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest import mock
 
-from .helpers import BookTestCase, book_lines, tree_snapshot
+from .helpers import CHAPTERS, BookTestCase, book_lines, tree_snapshot
 
 
 class FakeVar:
@@ -49,6 +49,7 @@ class GuiLogic(BookTestCase):
 
         tk.StringVar.side_effect = string_var
         tk.Button.side_effect = button
+        tk.ttk.Button.side_effect = button        # the window uses themed (ttk) buttons
         # root.after(ms, fn) only queues fn; finish() runs the queue like Tk's event loop.
         tk.Tk.return_value.after.side_effect = lambda _ms, fn, *a: self.pending.append(fn)
         self.watchers = []
@@ -351,6 +352,91 @@ class GuiLogic(BookTestCase):
             self.finish()
         self.assertEqual(self.box.insert.call_count, inserts)   # its result was discarded
         self.assertEqual(self.pending, [])
+
+
+    # ------------------------------------------- banner, navigator, marks
+    def window_of(self, cmd):
+        return cmd["Run check"].__self__
+
+    def changed_book(self):
+        lines = book_lines()
+        changed = CHAPTERS[1][1][0]
+        lines[lines.index(changed)] = changed.replace("noon", "dawn")
+        return self.write_paragraphs("book.txt", lines)
+
+    def test_banner_navigator_and_marks_follow_the_result(self):
+        manifest = self.make_book()
+        m, b, cmd = self.open_window()
+        win = self.window_of(cmd)
+        self.assertEqual(win.banner_title_var.get(), "Ready to check")
+        m.set(manifest)
+        b.set(self.changed_book())
+        self.run_check_now(cmd)
+        self.assertTrue(win.banner_title_var.get().startswith("\u2717  DIFFERENCES FOUND"))
+        self.assertIn("1 difference (1 in a protected chapter)", win.banner_detail_var.get())
+        labels = [c.kwargs["text"] for c in win.nav.insert.call_args_list]
+        self.assertIn("Differences (1)", labels)
+        self.assertTrue(any("[D1] PROTECTED CHAPTER - Changed passage" in label for label in labels))
+        self.assertTrue(any(label.startswith("Chapters (3, 1 with problems)") for label in labels))
+        tags = [c.args[0] for c in self.box.tag_add.call_args_list]
+        self.assertIn("changed-expected", tags)
+        self.assertIn("changed-actual", tags)
+        self.assertIn("result-differences", tags)
+        win.file_menu.entryconfigure.assert_called_with("Save report...", state="normal")
+
+    def test_pass_banner_and_stale_banner(self):
+        cmd = self.checked_window()
+        win = self.window_of(cmd)
+        self.assertTrue(win.banner_title_var.get().startswith("\u2713  PASS \u2014"))
+        with open(self.path("book.txt"), "a", encoding="utf-8") as fh:
+            fh.write("\nAdded after the check.\n")
+        self.run_watchers()
+        self.assertTrue(win.banner_title_var.get().startswith("\u21bb  Out of date"))
+        win.file_menu.entryconfigure.assert_called_with("Save report...", state="disabled")
+
+    def test_unexpected_failure_banner_is_not_a_pass(self):
+        from publishing_checker import gui
+        manifest = self.make_book()
+        m, b, cmd = self.open_window()
+        m.set(manifest)
+        b.set(self.write_paragraphs("book.txt", book_lines()))
+        with mock.patch.object(gui, "run_check", side_effect=RuntimeError("boom")):
+            self.run_check_now(cmd)
+        self.assertIn("this is not a pass", self.window_of(cmd).banner_title_var.get())
+
+    def test_copy_report_copies_the_whole_shown_report(self):
+        cmd = self.checked_window()
+        win = self.window_of(cmd)
+        win.copy_report()
+        root = self.tk.Tk.return_value
+        root.clipboard_clear.assert_called()
+        root.clipboard_append.assert_called_with(win.shown)
+        self.assertEqual(win.shown, self.shown_text())
+        self.assertIn("RESULT: PASS", win.shown)
+
+    def test_jump_scrolls_to_the_line_and_marks_it(self):
+        cmd = self.checked_window()
+        win = self.window_of(cmd)
+        win.jump(12)
+        self.box.see.assert_called_with("12.0")
+        self.box.tag_add.assert_called_with("current", "12.0", "12.end")
+
+    def test_example_loads_and_runs_without_changing_it(self):
+        from publishing_checker import gui
+        before = tree_snapshot(gui.EXAMPLE_DIR)
+        m, b, cmd = self.open_window()
+        self.window_of(cmd).load_example()
+        self.assertEqual(os.path.basename(m.get()), "manifest.json")
+        self.assertEqual(os.path.basename(b.get()), "assembled_with_problems.txt")
+        self.run_check_now(cmd)
+        self.assertIn("RESULT: DIFFERENCES", self.shown_text())
+        self.assertEqual(self.shown_text().count("\n[D"), 4)
+        self.assertEqual(tree_snapshot(gui.EXAMPLE_DIR), before)
+
+    def test_keyboard_shortcuts_are_bound(self):
+        self.open_window()
+        bound = {c.args[0] for c in self.tk.Tk.return_value.bind.call_args_list}
+        self.assertLessEqual({"<F5>", "<Control-s>", "<Control-f>", "<F3>", "<Control-plus>"}, bound)
 
 
 if __name__ == "__main__":

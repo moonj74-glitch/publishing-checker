@@ -66,7 +66,9 @@ def _hold_windows_inputs(expected, parents, stack):
 
 def save_report(text: str, path: str, protected_paths: list[str], *,
                 overwrite: bool = False, inputs_known: bool = True, expected_target=None,
-                expected_inputs=()) -> str:
+                expected_inputs=(), extension: str = ".txt") -> str:
+    """Save `text` through the same protections as a report. `extension` is
+    ".txt" for reports and ".json" for a manifest saved by the manifest editor."""
     if not path or not path.strip():
         raise ReportSaveError("No report file name was given.")
     try:
@@ -75,8 +77,9 @@ def save_report(text: str, path: str, protected_paths: list[str], *,
         raise ReportSaveError(str(exc)) from exc
     target = os.path.abspath(path)
     parent, leaf = os.path.split(target)
-    if os.path.splitext(leaf)[1].lower() != ".txt":
-        raise ReportSaveError("The report must be saved as a .txt file.")
+    if os.path.splitext(leaf)[1].lower() != extension:
+        raise ReportSaveError("The report must be saved as a .txt file." if extension == ".txt"
+                              else f"The file must be saved as a {extension} file.")
     try:
         validate_name(leaf)
         with ExitStack() as stack:
