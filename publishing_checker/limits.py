@@ -1,4 +1,9 @@
-"""Fixed, shared resource limits. Exceeding an input limit is never a PASS."""
+"""Fixed, shared resource limits. Exceeding an input limit is never a PASS.
+
+The limits bound memory and work against hostile files while fitting real books:
+a 250,000-word manuscript with ordinary Word formatting, or a Word file with many
+photos (pictures are never decompressed, only counted).
+"""
 
 from __future__ import annotations
 
@@ -7,14 +12,14 @@ import os
 import stat
 from dataclasses import dataclass
 
-MAX_FILE_BYTES = 32 * 1024 * 1024
+MAX_FILE_BYTES = 256 * 1024 * 1024     # one .docx, pictures included
 MAX_TEXT_BYTES = 8 * 1024 * 1024
 MAX_MANIFEST_BYTES = 1024 * 1024
 MAX_CHARS = 4_000_000
 MAX_PARAGRAPHS = 30_000
 MAX_LINES = 100_000
 MAX_CHAPTERS = 256
-MAX_TOTAL_BYTES = 64 * 1024 * 1024
+MAX_TOTAL_BYTES = 1024 * 1024 * 1024   # all inputs of one check, read one at a time
 MAX_TOTAL_CHARS = 8_000_000
 MAX_TOTAL_PARAGRAPHS = 60_000
 

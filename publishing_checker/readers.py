@@ -93,7 +93,8 @@ def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") 
             check_paragraphs(result.paragraphs)
     except ResourceLimit as exc:
         result.paragraphs = None
-        fail(str(exc))
+        fail(f"{display_name}: {exc} The file is larger or more complex than the checker's safety "
+             "limits allow, so it was not checked (see README, Security limits).")
     except OSError as exc:
         return fail(f"{display_name}: could not be opened ({exc.strerror or exc}).")
     except Exception as exc:  # e.g. corrupt compressed data: report, never crash or pass

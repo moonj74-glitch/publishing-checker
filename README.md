@@ -429,16 +429,22 @@ GUI error, success and confirmation messages apply the same display protection.
 
 Inputs must be regular files. The reader checks size before allocation and also
 bounds bytes actually read, including files that grow during the read. Limits:
-32 MiB per DOCX, 8 MiB per TXT, 1 MiB manifest, 256 chapters; 4 million text
-characters and 30,000 paragraphs per document; 64 MiB, 8 million characters and
-60,000 paragraphs across a check. An exceeded input limit is ERROR, never PASS.
+256 MiB per DOCX (pictures included), 8 MiB per TXT, 1 MiB manifest, 256 chapters;
+4 million text characters and 30,000 paragraphs per document; 1 GiB, 8 million
+characters and 60,000 paragraphs across a check. An exceeded input limit is ERROR,
+never PASS, and the report names the file.
 
 DOCX ZIP directories are checked before indexing: at most 1,024 members and a
 2 MiB central directory. Duplicate names, ZIP64/multi-disk archives, inconsistent
-metadata, expansion over 64 MiB, or compression ratios over 200:1 are rejected.
-Consumed XML is limited to 16 MiB total, 200,000 nodes, 8 million text characters
-and depth 64. Individual parts are capped at 12 MiB (styles.xml: 2 MiB;
-relationships: 256 KiB). DTD/entity declarations are rejected. Parsed parts and
+metadata, declared expansion over 1 GiB, or compression ratios over 200:1 are
+rejected. Only XML parts are ever decompressed; pictures are counted, never
+expanded. Consumed XML is limited to 64 MiB total, 1,000,000 nodes, 8 million text
+characters and depth 64. Individual parts are capped at 48 MiB (styles.xml: 2 MiB;
+relationships: 256 KiB). Parsing uses about 300 bytes of memory per node, so the
+node limit keeps memory near 300 MB while fitting a 250,000-word manuscript with
+ordinary Word formatting. *Changed in 1.4.0:* the first 1.3.2 limits (32 MiB per
+DOCX, 64 MiB per check, 200,000 nodes, 12 MiB per part) refused an ordinary
+120,000-word formatted book and Word files with a few dozen photos. DTD/entity declarations are rejected. Parsed parts and
 relationship lists are cached; repeated header/footer targets are inspected once.
 Oversized headers/styles cannot silently become a limited-coverage PASS.
 Word style properties are parsed once into compact records, and inherited values
