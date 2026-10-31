@@ -92,6 +92,10 @@ In the window you can select report text and copy it with **Ctrl+C**.
    manuscript (e.g. `My Book - check report.txt`); you can change it. **Copy report** puts the
    whole report on the clipboard, for example to paste into an e-mail.
 
+![The Publishing Checker window after checking the example with problems: an orange "DIFFERENCES FOUND" banner, the chapters and differences listed on the left, and difference D2 shown in the report with the changed dash marked in green (approved) and red (manuscript)](docs/window.png)
+
+*The window after checking the example with problems (screenshot taken on Linux; on Windows the buttons have the Windows look).*
+
 **The window.** A coloured banner gives the result at a glance: green PASS, amber PASS (LIMITED
 COVERAGE), orange DIFFERENCES FOUND, red CHECK INCOMPLETE, and grey "Out of date" as soon as a
 checked file changes. The panel on the left lists the chapters (with a tick or a cross) and every
@@ -379,8 +383,9 @@ answers itself).
 each result. Measured on Linux (shared cloud machine, 4 CPUs, Python 3.11), with times varying
 between runs as the machine's load changed: a clean 120,000-word book (40 chapters, `.docx` sources
 and manuscript) checked in 0.1-0.25 s; with every paragraph edited, 0.55-1.1 s, with all 1,200
-changes correctly identified. Versions 1.3.0 and 1.3.1, and later 1.3.1 and 1.3.2, measured back to
-back took the same time. A 300,000-word book with about ten edits in every paragraph took about
+changes correctly identified. Versions 1.3.0 and 1.3.1, and later 1.3.1 and 1.4.0, measured back to
+back took the same time. A 250,000-word Word manuscript with ordinary direct formatting (about
+556,000 XML elements) passed in about 3 s using about 300 MB of memory (version 1.4.0). A 300,000-word book with about ten edits in every paragraph took about
 12 s (version 1.3.0; the window stays responsive meanwhile). Times on other computers will differ.
 
 ### Verified on Windows
@@ -458,6 +463,7 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
 |---|---|
 | `publishing_checker/` | The program: reading (`readers.py`, `opc.py`), limits (`limits.py`, `docx_limits.py`, `work_budget.py`), the manifest (`manifest.py`), comparison (`compare.py`, `check.py`), the report (`report.py`, `presentation.py`), saving (`saving.py`, `safe_directory.py`, `windows_directory.py`), the command line (`cli.py`) and the window (`gui.py`, `report_view.py`, `manifest_editor.py`, `manifest_builder.py`). |
 | `example/` | Artificial example: manifest, approved sources, a clean and a problem manuscript. |
+| `docs/window.png` | Screenshot of the window, shown in this README. |
 | `tests/` | Automated tests and a tiny `.docx` builder for artificial test files. |
 | `tools/make_example.py` | Regenerates the example `.docx` files. |
 | `tools/benchmark.py` | Times the check on artificial books (temporary folder only) and verifies the results. |
