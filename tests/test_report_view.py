@@ -126,3 +126,17 @@ class ReportView(BookTestCase):
         self.assertEqual(rv.tk_index(lines, (1, 3), wide_astral=False), "1.3")
         self.assertEqual(rv.tk_index(lines, (1, 3), wide_astral=True), "1.4")
         self.assertEqual(rv.tk_index(lines, (1, 1), wide_astral=True), "1.1")
+
+
+class BookMap(BookTestCase):
+    def test_blocks_share_the_strip_and_keep_every_chapter_visible(self):
+        layout = rv.book_map_layout(3, 300)
+        self.assertEqual(layout, [(0, 98), (100, 198), (200, 298)])
+        self.assertEqual([rv.block_at(layout, x, 300) for x in (-1, 0, 99, 100, 299, 300, 301)],
+                         [None, 0, 0, 1, 2, 2, None])
+        many = rv.book_map_layout(256, 400, start=80)
+        self.assertEqual(len(many), 256)
+        self.assertTrue(all(right > left for left, right in many))          # at least 1 pixel each
+        self.assertTrue(all(a[1] <= b[0] for a, b in zip(many, many[1:])))  # no overlaps
+        self.assertEqual(rv.book_map_layout(0, 400), [])
+        self.assertEqual(rv.book_map_layout(3, 0), [(0, 1), (1, 2), (2, 3)])  # before the window is drawn

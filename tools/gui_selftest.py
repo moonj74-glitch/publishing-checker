@@ -484,6 +484,35 @@ def t_manifest_editor(manifest, book, dialogs):
         win.close()
 
 
+@item("Welcome screen, example button and book map")
+def t_welcome_and_map(manifest, book, dialogs):
+    root, win = new_window()
+    try:
+        assert "Welcome to Publishing Checker" in report_text(win), report_text(win)[:80]
+        example = [b for b in win.welcome_buttons if str(b.cget("text")) == "Try the example"][0]
+        example.invoke()                               # reads the program's example; changes nothing
+        assert os.path.basename(win.manuscript_var.get()) == "assembled_with_problems.txt"
+        run_and_wait(root, win)
+        assert win.map_visible, "book map not shown"
+        assert [e.status for e in win.map_entries] == ["attention"] * 3, [e.status for e in win.map_entries]
+        root.update()
+        x1, x2 = win.map_layout[2]
+        middle = (x1 + x2) // 2
+        win.book_map.event_generate("<Motion>", x=middle, y=8)
+        root.update()
+        assert "Chapter 3" in win.hint_var.get(), win.hint_var.get()
+        win.report_box.see("1.0")
+        win.book_map.event_generate("<Button-1>", x=middle, y=8)
+        root.update()
+        line = win.map_entries[2].line
+        box = win.report_box
+        assert box.bbox(f"{line}.0") is not None, "chapter 3 not scrolled into view"
+        assert box.get(f"{line}.0", f"{line}.end").startswith("[D3] "), box.get(f"{line}.0", f"{line}.end")
+        return f"3 chapter blocks; click jumped to line {line}"
+    finally:
+        win.close()
+
+
 def main():
     print(f"Publishing Checker {__version__} - real window self-test")
     print(f"System: {platform.system()} {platform.release()} ({platform.version()}), "
@@ -498,7 +527,8 @@ def main():
         manifest, book = build(folder)
         for test in (t_window, t_invalid_then_valid, t_responsive, t_copy, t_save,
                      t_changed_after, t_changed_during, t_paths_changed, t_close,
-                     t_marks_and_navigator, t_find_copy_zoom, t_manifest_editor):
+                     t_marks_and_navigator, t_find_copy_zoom, t_manifest_editor,
+                     t_welcome_and_map):
             test(manifest, book, dialogs)
     finally:
         dialogs.restore()

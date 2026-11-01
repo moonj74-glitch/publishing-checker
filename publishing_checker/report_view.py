@@ -267,3 +267,30 @@ def banner(result: CheckResult, seconds: float | None = None) -> tuple[str, str]
     if seconds is not None:
         parts.append(f"checked in {seconds:.1f} s")
     return BANNER_TITLES[result.status], " · ".join(parts)
+
+
+# -------------------------------------------------------------- book map --
+
+def book_map_layout(count: int, width: int, start: int = 0, gap: int = 2) -> list[tuple[int, int]]:
+    """Left and right x of each chapter block in a strip `width` pixels wide,
+    beginning at x = `start`. Blocks share the width evenly; the gap is
+    dropped when blocks would be thinner than 6 pixels. Every block is at
+    least 1 pixel wide, so very long books still show each chapter."""
+    if count <= 0:
+        return []
+    usable = max(count, width - start)
+    gap = gap if usable / count >= 6 else 0
+    step = usable / count
+    return [(start + round(i * step), start + max(round(i * step) + 1, round((i + 1) * step) - gap))
+            for i in range(count)]
+
+
+def block_at(layout: list[tuple[int, int]], x: float, end: float | None = None) -> int | None:
+    """Index of the block under x. A gap belongs to the block on its left, and
+    the last block reaches `end` (the strip's right edge, default its own)."""
+    if not layout or x < layout[0][0]:
+        return None
+    for i in range(len(layout) - 1):
+        if x < layout[i + 1][0]:
+            return i
+    return len(layout) - 1 if x <= (layout[-1][1] if end is None else max(end, layout[-1][1])) else None

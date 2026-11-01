@@ -66,6 +66,15 @@ NAV_TAGS = {"ok": "#1b6e20", "attention": "#a35200", "incomplete": "#b00020",
             "error": "#b00020", "difference": "#a35200", "note": "#3c5a80", "group": "#1f3a5f"}
 NAV_ICONS = {"ok": "✓", "attention": "✗", "incomplete": "⚠",
              "error": "⚠", "difference": "✗", "note": "•"}
+MAP_COLORS = {"ok": "#3a9d5d", "attention": "#e07b00", "incomplete": "#c62828", "": "#9aa0a6"}
+DEFAULT_HINT = "F5 run check  \u00b7  Ctrl+F find  \u00b7  Ctrl+S save"
+WELCOME_TAGS = {
+    "welcome-title": {"foreground": "#1f3a5f", "spacing1": 4, "spacing3": 10},
+    "welcome-text": {"foreground": "#374151", "spacing3": 4},
+    "welcome-step": {"foreground": "#111827", "spacing1": 6, "spacing3": 2},
+    "welcome-number": {"foreground": "#2563a8"},
+    "welcome-note": {"foreground": "#5f6368", "spacing1": 14},
+}
 MAX_MARKS = 20_000          # colour marks applied to one report (display only)
 MAX_NAV_ROWS = 2_000        # navigator rows per group
 FONT_SIZES = (8, 9, 10, 11, 12, 14, 16, 18, 20)
@@ -166,7 +175,12 @@ class CheckerWindow:
         self.banner_detail_var = tk.StringVar()
         self.find_var = tk.StringVar()
         self.find_count_var = tk.StringVar()
-        self.hint_var = tk.StringVar(value="F5 run check  ·  Ctrl+F find  ·  Ctrl+S save")
+        self.hint_var = tk.StringVar(value=DEFAULT_HINT)
+        self.map_entries: list = []   # book map: chapter entries and their x ranges
+        self.map_layout: list = []
+        self.map_hover = None
+        self.map_visible = False
+        self.welcome_buttons: list = []
 
         self._style()
         self._icon()
@@ -185,6 +199,7 @@ class CheckerWindow:
         self.set_banner("idle", "Ready to check",
                         "Choose the manifest and the assembled manuscript, then click Run check (F5). "
                         "New here? Help > Try the example.")
+        self.show_welcome()
 
     # ------------------------------------------------------------ layout
     def _scale(self) -> float:
@@ -225,19 +240,39 @@ class CheckerWindow:
         self.ui_font = "Segoe UI" if os.name == "nt" else "TkDefaultFont"
 
     def _icon(self) -> None:
-        """A small drawn icon (a page with a check mark); no image files needed."""
+        """The program icon, drawn at several sizes so Windows can pick a sharp
+        one for the title bar and the taskbar (no image files needed)."""
         try:
-            img = self.tk.PhotoImage(width=32, height=32)
-            img.put("#1f3a5f", to=(0, 0, 32, 32))
-            img.put("#ffffff", to=(7, 4, 25, 28))
-            for y in (9, 13, 17):
-                img.put("#b8c4d4", to=(10, y, 22, y + 2))
-            for x, y in ((9, 18), (11, 20), (13, 22), (15, 20), (17, 18), (19, 16), (21, 14), (23, 12)):
-                img.put("#1b8a3a", to=(x, y, x + 3, y + 3))
-            self.root.iconphoto(True, img)
-            self.icon = img
+            self.icons = [self._draw_icon(size) for size in (64, 48, 32, 16)]
+            self.root.iconphoto(True, *self.icons)
         except Exception:
-            self.icon = None
+            self.icons = []
+        self.icon = self.icons[0] if self.icons else None
+
+    def _draw_icon(self, size: int):
+        """A white page with a folded corner and a green check mark on a dark
+        blue tile, drawn on a 32-unit grid scaled to `size` pixels."""
+        img = self.tk.PhotoImage(width=size, height=size)
+        u = size / 32.0
+
+        def box(x1, y1, x2, y2, color):
+            a, b = round(x1 * u), round(y1 * u)
+            img.put(color, to=(a, b, max(round(x2 * u), a + 1), max(round(y2 * u), b + 1)))
+
+        for x1, y1, x2, y2 in ((2, 0, 30, 32), (0, 2, 32, 30), (1, 1, 31, 31)):   # rounded tile
+            box(x1, y1, x2, y2, "#1f3a5f")
+        box(8, 5, 20, 27, "#ffffff")
+        box(20, 9, 24, 27, "#ffffff")
+        for k in range(4):                                                      # folded corner
+            box(20, 5 + k, 21 + k, 6 + k, "#c9d3df")
+        for y in (12, 16):
+            box(11, y, 21, y + 1.5, "#b8c4d4")
+        for (x1, y1), (x2, y2) in (((10, 19), (14, 23)), ((14, 23), (23.5, 12.5))):
+            steps = int(max(abs(x2 - x1), abs(y2 - y1)) * 2) + 1
+            for i in range(steps + 1):
+                x, y = x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps
+                box(x - 1.6, y - 1.6, x + 1.6, y + 1.6, "#1b8a3a")
+        return img
 
     def _menu(self) -> None:
         tk = self.tk
@@ -310,6 +345,24 @@ class CheckerWindow:
                                       justify="left", font=(self.ui_font, 10))
         self.banner_detail.pack(fill="x")
         self.banner.bind("<Configure>", lambda e: self._wrap_banner(e.width))
+        self._book_map()
+
+    def _book_map(self) -> None:
+        """A strip of coloured blocks, one per chapter (shown after a check)."""
+        tk, ttk = self.tk, self.ttk
+        self.map_frame = ttk.Frame(self.root)
+        ttk.Label(self.map_frame, text="Chapters:").pack(side="left", padx=(0, 6))
+        self.book_map = tk.Canvas(self.map_frame, height=int(22 * self.scale), highlightthickness=0,
+                                  borderwidth=0, cursor="hand2")
+        try:
+            self.book_map.configure(background=self.ttk.Style(self.root).lookup("TFrame", "background"))
+        except Exception:
+            pass
+        self.book_map.pack(side="left", fill="x", expand=True)
+        self.book_map.bind("<Configure>", lambda _e: self.redraw_book_map())
+        self.book_map.bind("<Motion>", lambda e: self.book_map_hover(e.x))
+        self.book_map.bind("<Leave>", lambda _e: self.book_map_hover(None))
+        self.book_map.bind("<Button-1>", lambda e: self.book_map_click(e.x))
 
     def _wrap_banner(self, width) -> None:
         try:
@@ -365,6 +418,14 @@ class CheckerWindow:
         box.bind("<Button-1>", lambda _e: box.focus_set())
         for tag, options in REPORT_TAGS.items():
             box.tag_configure(tag, **options)
+        for tag, options in WELCOME_TAGS.items():
+            box.tag_configure(tag, **options)
+        ui = self.ui_font
+        box.tag_configure("welcome-title", font=(ui, 20, "bold"))
+        box.tag_configure("welcome-text", font=(ui, 11))
+        box.tag_configure("welcome-step", font=(ui, 12))
+        box.tag_configure("welcome-number", font=(ui, 13, "bold"))
+        box.tag_configure("welcome-note", font=(ui, 10))
         box.tag_raise("found")
         box.tag_raise("found-current")
         box.tag_raise("sel")
@@ -516,7 +577,7 @@ class CheckerWindow:
 
         def reset_hint() -> None:
             if self.hint_var.get() == text:
-                self.hint_var.set("F5 run check  ·  Ctrl+F find  ·  Ctrl+S save")
+                self.hint_var.set(DEFAULT_HINT)
         self.later(4000, reset_hint)
 
     # ---------------------------------------------------------- navigator
@@ -528,6 +589,7 @@ class CheckerWindow:
             pass
         self.nav_lines = {}
         outline = report_view.outline(text)
+        self.draw_book_map(outline.chapters)
         if not (outline.sections or outline.findings):
             return
 
@@ -575,6 +637,112 @@ class CheckerWindow:
         box.tag_add("current", index, f"{line}.end")
         box.see("end")
         box.see(index)
+
+    # ----------------------------------------------------------- book map
+    def draw_book_map(self, chapters) -> None:
+        self.map_entries = list(chapters)
+        try:
+            if self.map_entries and not self.map_visible:
+                self.map_frame.pack(fill="x", padx=int(12 * self.scale), pady=(0, int(6 * self.scale)),
+                                    before=self.paned)
+                self.map_visible = True
+            elif not self.map_entries and self.map_visible:
+                self.map_frame.pack_forget()
+                self.map_visible = False
+        except self.tk.TclError:
+            pass
+        self.redraw_book_map()
+
+    def _map_width(self) -> int:
+        try:
+            return int(self.book_map.winfo_width())
+        except Exception:
+            return 0
+
+    def redraw_book_map(self) -> None:
+        canvas = self.book_map
+        canvas.delete("all")
+        self.map_hover = None
+        height = int(22 * self.scale)
+        self.map_layout = report_view.book_map_layout(len(self.map_entries), self._map_width())
+        for (x1, x2), entry in zip(self.map_layout, self.map_entries):
+            color = MAP_COLORS.get(entry.status, MAP_COLORS[""])
+            protected = "[PROTECTED]" in entry.label
+            canvas.create_rectangle(x1, 2, x2, height - 2, fill=color, width=2 if protected else 0,
+                                    outline="#1f2937" if protected else color)
+            number = entry.label.split(".", 1)[0].strip()
+            if x2 - x1 >= 9 * max(1, len(number)):
+                canvas.create_text((x1 + x2) / 2, height / 2, text=number, fill="#ffffff",
+                                   font=(self.ui_font, 8, "bold"))
+
+    def book_map_hover(self, x) -> None:
+        index = None if x is None else report_view.block_at(self.map_layout, x, self._map_width())
+        if index == self.map_hover:
+            return
+        self.map_hover = index
+        self.book_map.delete("hover")
+        if index is None:
+            self.hint_var.set(DEFAULT_HINT)
+            return
+        x1, x2 = self.map_layout[index]
+        self.book_map.create_rectangle(x1 - 1, 0, x2 + 1, int(22 * self.scale), outline="#111827", width=2,
+                                       tags=("hover",))
+        entry = self.map_entries[index]
+        self.hint_var.set(f"{entry.label}  \u2014  {entry.detail}  (click to show)")
+
+    def book_map_click(self, x) -> None:
+        index = report_view.block_at(self.map_layout, x, self._map_width())
+        if index is not None:
+            self.jump(self.map_entries[index].line)
+
+    # ------------------------------------------------------------ welcome
+    def show_welcome(self) -> None:
+        """The first view, before any check: what the program does and how to start."""
+        ttk, box = self.ttk, self.report_box
+        self.shown = ""                       # nothing to copy or save yet
+        box.configure(state="normal")
+        box.delete("1.0", "end")
+        try:
+            if self.icon is not None:
+                box.image_create("end", image=self.icon, padx=2, pady=4)
+                box.insert("end", "\n")
+        except self.tk.TclError:
+            pass
+
+        def button(text, command):
+            b = ttk.Button(box, text=text, command=command, cursor="hand2")
+            self.welcome_buttons.append(b)
+            box.window_create("end", window=b, padx=4, pady=2)
+
+        box.insert("end", "Welcome to Publishing Checker\n", "welcome-title")
+        box.insert("end", "It checks that your assembled manuscript matches the chapters you approved, word "
+                   "for word, and shows exactly where it does not. Your files are only read, never changed.\n",
+                   "welcome-text")
+        box.insert("end", "1  ", "welcome-number")
+        box.insert("end", "Choose a manifest: the list of your approved chapter files, in order.\n", "welcome-step")
+        box.insert("end", "     No manifest yet? Make one without typing any code:", "welcome-text")
+        button("New manifest...", lambda: self.open_manifest_editor(False))
+        box.insert("end", "\n")
+        box.insert("end", "2  ", "welcome-number")
+        box.insert("end", "Choose the assembled manuscript: the whole book as one .docx or .txt file.\n",
+                   "welcome-step")
+        box.insert("end", "3  ", "welcome-number")
+        box.insert("end", "Click Run check (or press F5) and read the result in the coloured banner.\n",
+                   "welcome-step")
+        box.insert("end", "New here?", "welcome-note")
+        button("Try the example", self.load_example)
+        button("How to check a book", self.show_guide)
+        box.insert("end", "\n")
+        box.insert("end", "The example is a short story, \"The Lighthouse Keeper\", assembled with four planted "
+                   "mistakes. The guide explains every result in one page.\n", "welcome-text")
+        box.configure(state="disabled")
+        self.nav_lines = {}
+        try:
+            self.nav.insert("", "end", text="Chapters and findings appear here after a check.",
+                            tags=("placeholder",))
+            self.nav.tag_configure("placeholder", foreground="#8a9099")
+        except self.tk.TclError:
+            pass
 
     # --------------------------------------------------------------- find
     def show_find(self) -> None:

@@ -439,5 +439,41 @@ class GuiLogic(BookTestCase):
         self.assertLessEqual({"<F5>", "<Control-s>", "<Control-f>", "<F3>", "<Control-plus>"}, bound)
 
 
+    # ------------------------------------------------- welcome and book map
+    def test_welcome_screen_before_any_check(self):
+        m, b, cmd = self.open_window()
+        win = self.window_of(cmd)
+        texts = " ".join(c.args[1] for c in self.box.insert.call_args_list if len(c.args) > 1)
+        self.assertIn("Welcome to Publishing Checker", texts)
+        self.assertIn("The Lighthouse Keeper", texts)
+        self.assertEqual(len(win.welcome_buttons), 3)
+        win.copy_report()                                   # nothing to copy yet
+        self.tk.Tk.return_value.clipboard_append.assert_not_called()
+        self.assertEqual(win.hint_var.get(), "Nothing to copy yet.")
+
+    def test_book_map_shows_each_chapter_and_jumps_to_it(self):
+        manifest = self.make_book()
+        m, b, cmd = self.open_window()
+        win = self.window_of(cmd)
+        m.set(manifest)
+        b.set(self.changed_book())
+        self.run_check_now(cmd)
+        self.assertTrue(win.map_visible)
+        self.assertEqual([e.status for e in win.map_entries], ["ok", "attention", "ok"])
+        self.assertIn("[PROTECTED]", win.map_entries[1].label)
+        left, right = win.map_layout[1]
+        win.book_map_click((left + right) / 2)
+        line = win.map_entries[1].line
+        self.box.see.assert_called_with(f"{line}.0")
+        self.assertTrue(self.shown_text().split("\n")[line - 1].startswith("[D1] "))
+        win.book_map_hover((left + right) / 2)
+        self.assertIn("Chapter 2", win.hint_var.get())
+        win.book_map_hover(None)
+        self.assertIn("F5 run check", win.hint_var.get())
+        # A non-report view (a check running) hides the map again.
+        win.show("Checking...")
+        self.assertFalse(win.map_visible)
+
+
 if __name__ == "__main__":
     unittest.main()
