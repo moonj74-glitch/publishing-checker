@@ -38,8 +38,9 @@ installation works.
 
 ## 2. Try the example first
 
-Double-click **`Run Example Check.bat`**. It checks two artificial manuscripts against the example
-approved chapters and shows the reports in a window (nothing is saved). In the checker window,
+Double-click **`Run Example Check.bat`**. It checks two artificial manuscripts of a short story,
+"The Lighthouse Keeper" (Mara, her late grandfather Tobias, his letter, and a dark lighthouse that
+a buyer from the city wants), against its three approved chapters and shows the reports in a window (nothing is saved). In the checker window,
 **Help > Try the example** loads the same example:
 
 - `example\assembled_clean.docx` gives **PASS**;
@@ -55,8 +56,8 @@ RESULT: DIFFERENCES FOUND - the manuscript does not match the approved sources
 [D2] PROTECTED CHAPTER - Changed passage
     Chapter: "Chapter 2: The Letter" (manifest entry 2)
     Approved paragraph differs in the manuscript.
-    Approved source: sources/chapter02.txt, paragraph 2 (line 3)
-    Manuscript: assembled_with_problems.txt, paragraph 13 (line 25)
+    Approved source: sources/chapter02.txt, paragraph 4 (line 7)
+    Manuscript: assembled_with_problems.txt, paragraph 22 (line 43)
     Expected: "…the lighthouse is yours. Do not sell it [[—]] not for any price.""
     Actual:   "…the lighthouse is yours. Do not sell it [[-]] not for any price.""
     Changed "—" [U+2014] to "-" [U+002D] after "it"
