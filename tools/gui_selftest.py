@@ -378,7 +378,7 @@ def t_close(manifest, book, dialogs):
         threading.excepthook = old_hook
 
 
-@item("Navigator jumps and colour marks are exact (emoji included)")
+@item("Navigator, colour marks and comparison card are exact (emoji included)")
 def t_marks_and_navigator(manifest, book, dialogs):
     folder = os.path.join(os.path.dirname(book), "marks \U0001F600 test")
     os.makedirs(os.path.join(folder, "sources"))
@@ -407,7 +407,14 @@ def t_marks_and_navigator(manifest, book, dialogs):
         root.update()
         assert box.bbox(f"{line}.0") is not None, "finding not scrolled into view"
         assert box.get(f"{line}.0", f"{line}.end").startswith("[D1] "), box.get(f"{line}.0", f"{line}.end")
-        return f"marks {marked['changed-expected'][0]} / {marked['changed-actual'][0]}, jump to line {line}"
+        assert win.compare_visible, "comparison card not shown"
+        for key, word in (("expected", "noon"), ("actual", "dusk")):
+            card = win.compare_texts[key]
+            ranges = card.tag_ranges("changed")
+            assert [card.get(a, b) for a, b in zip(ranges[0::2], ranges[1::2])] == [word], key
+            assert "\U0001F600" in card.get("1.0", "end"), "emoji lost in the card"
+        return (f"marks {marked['changed-expected'][0]} / {marked['changed-actual'][0]}, jump to line {line}, "
+                "card noon / dusk")
     finally:
         win.close()
 

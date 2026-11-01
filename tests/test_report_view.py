@@ -140,3 +140,42 @@ class BookMap(BookTestCase):
         self.assertTrue(all(a[1] <= b[0] for a, b in zip(many, many[1:])))  # no overlaps
         self.assertEqual(rv.book_map_layout(0, 400), [])
         self.assertEqual(rv.book_map_layout(3, 0), [(0, 1), (1, 2), (2, 3)])  # before the window is drawn
+
+
+class ComparisonCard(BookTestCase):
+    def test_excerpts_join_wrapped_lines_and_drop_the_quotes(self):
+        text = "\n".join([
+            "[D1] Changed passage",
+            "    Chapter: \"Chapter 1\" (manifest entry 1)",
+            "    Expected: \"one two three four five six seven [[eight nine ten eleven",
+            "    twelve]] thirteen\"",
+            "    Actual:   \"one two three [[x]] four\"",
+            "    Changed \"a\" to \"b\"",
+            "",
+            "[D2] Missing passage",
+            "    Expected: \"Gone.\"",
+            "",
+        ])
+        expected, actual = rv.excerpts(text, 1)
+        self.assertEqual(expected, "one two three four five six seven [[eight nine ten eleven twelve]] thirteen")
+        self.assertEqual(actual, "one two three [[x]] four")
+        self.assertEqual(rv.excerpts(text, 8), ("Gone.", ""))
+        self.assertEqual(rv.excerpts(text, 2), ("", ""))          # not a finding header
+        self.assertEqual(rv.excerpts(text, 99), ("", ""))
+
+    def test_segments_mark_exactly_the_changed_text(self):
+        self.assertEqual(rv.segments('sell it [[—]] not'), [("sell it ", False), ("—", True), (" not", False)])
+        self.assertEqual(rv.segments("[[all]]"), [("all", True)])
+        self.assertEqual(rv.segments("plain"), [("plain", False)])
+        self.assertEqual(rv.segments("open [[only"), [("open [[only", False)])
+        self.assertEqual(rv.segments(""), [])
+
+    def test_real_report_excerpts(self):
+        lines = book_lines()
+        changed = CHAPTERS[1][1][0]
+        lines[lines.index(changed)] = changed.replace("noon", "dawn")
+        text = render(self.check_txt(lines))
+        finding = rv.outline(text).findings[0]
+        expected, actual = rv.excerpts(text, finding.line)
+        self.assertIn(("noon", True), rv.segments(expected))
+        self.assertIn(("dawn", True), rv.segments(actual))

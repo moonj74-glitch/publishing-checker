@@ -405,6 +405,7 @@ class CheckerWindow:
         self.find_entry.bind("<Escape>", lambda _e: self.hide_find())
 
         self._report_widget(right)
+        self._comparison(right)
         self.paned.add(right, weight=4)
         self.find_visible = False
 
@@ -432,6 +433,34 @@ class CheckerWindow:
         self.report_box = box
         self.apply_fonts()
         return box
+
+    def _comparison(self, parent) -> None:
+        """The comparison card: the selected difference's approved and
+        manuscript wording side by side, changed words highlighted."""
+        tk, ttk, ui = self.tk, self.ttk, self.ui_font
+        frame = self.compare_frame = ttk.Frame(parent, padding=(0, 0, 0, 6))
+        frame.columnconfigure(0, weight=1)
+        frame.columnconfigure(1, weight=1)
+        self.compare_title_var = tk.StringVar()
+        ttk.Label(frame, textvariable=self.compare_title_var, font=(ui, 10, "bold")).grid(
+            row=0, column=0, sticky="w")
+        ttk.Button(frame, text="Hide", width=6, command=self.hide_comparison).grid(row=0, column=1, sticky="e")
+        self.compare_texts = {}
+        sides = (("expected", "Approved text (Expected)", "#1b6e20", REPORT_TAGS["changed-expected"]),
+                 ("actual", "Manuscript (Actual)", "#a8321e", REPORT_TAGS["changed-actual"]))
+        for col, (key, title, color, changed) in enumerate(sides):
+            pad = (0, 0) if col == 0 else (8, 0)
+            ttk.Label(frame, text=title, foreground=color, font=(ui, 9, "bold")).grid(
+                row=1, column=col, sticky="w", padx=pad, pady=(4, 2))
+            text = tk.Text(frame, height=4, wrap="word", relief="flat", borderwidth=1, highlightthickness=1,
+                           padx=8, pady=6, font=(ui, 12), background="#fbfbf8")
+            text.grid(row=2, column=col, sticky="nsew", padx=pad)
+            text.tag_configure("changed", font=(ui, 12, "bold"), **changed)
+            text.tag_configure("absent", foreground="#6b7280", font=(ui, 11, "italic"))
+            text.bind("<Button-1>", lambda _e, t=text: t.focus_set())   # read-only but copyable
+            text.configure(state="disabled")
+            self.compare_texts[key] = text
+        self.compare_visible = False
 
     def _status_bar(self) -> None:
         ttk = self.ttk
@@ -487,6 +516,7 @@ class CheckerWindow:
         self.apply_marks(text)
         box.configure(state="disabled")
         self.populate_navigator(text)
+        self.hide_comparison()
         if self.find_visible and self.find_var.get():
             self.find_all()
         else:
@@ -630,13 +660,48 @@ class CheckerWindow:
             self.jump(self.nav_lines[selection[0]])
 
     def jump(self, line: int) -> None:
-        """Scroll the report so that `line` is at the top, and mark it briefly."""
+        """Scroll the report so that `line` is at the top, mark it, and show its
+        wording side by side when it is a difference with excerpts."""
         box = self.report_box
         index = f"{line}.0"
         box.tag_remove("current", "1.0", "end")
         box.tag_add("current", index, f"{line}.end")
         box.see("end")
         box.see(index)
+        self.show_comparison(line)
+
+    def show_comparison(self, line: int) -> None:
+        expected, actual = report_view.excerpts(self.shown, line)
+        if not (expected or actual):
+            self.hide_comparison()
+            return
+        self.compare_title_var.set(self.shown.split("\n")[line - 1])
+        for key, excerpt, absent in (
+                ("expected", expected, "(not in the approved text here: the manuscript has it in addition)"),
+                ("actual", actual, "(missing from the manuscript)")):
+            text = self.compare_texts[key]
+            text.configure(state="normal")
+            text.delete("1.0", "end")
+            if excerpt:
+                for piece, changed in report_view.segments(excerpt):
+                    text.insert("end", piece, ("changed",) if changed else ())
+            else:
+                text.insert("end", absent, ("absent",))
+            text.configure(state="disabled")
+        if not self.compare_visible:
+            try:
+                self.compare_frame.pack(side="top", fill="x", before=self.report_box.frame)
+            except self.tk.TclError:
+                pass
+            self.compare_visible = True
+
+    def hide_comparison(self) -> None:
+        if self.compare_visible:
+            try:
+                self.compare_frame.pack_forget()
+            except self.tk.TclError:
+                pass
+            self.compare_visible = False
 
     # ----------------------------------------------------------- book map
     def draw_book_map(self, chapters) -> None:

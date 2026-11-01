@@ -294,3 +294,46 @@ def block_at(layout: list[tuple[int, int]], x: float, end: float | None = None) 
         if x < layout[i + 1][0]:
             return i
     return len(layout) - 1 if x <= (layout[-1][1] if end is None else max(end, layout[-1][1])) else None
+
+
+# ------------------------------------------------------- comparison card --
+
+def excerpts(text: str, line: int) -> tuple[str, str]:
+    """(expected, actual) excerpts of the finding whose header is on `line`
+    (1-based), with wrapped lines joined and the surrounding quotes removed;
+    "" when the finding has none. Reads only what the report shows."""
+    lines = text.split("\n")
+    if not 0 < line <= len(lines) or not _FINDING.match(lines[line - 1]):
+        return "", ""
+    found = {"expected": "", "actual": ""}
+    current = None
+    for row in lines[line:_block_end(lines, line - 1)]:
+        m = _EXCERPT_LABEL.match(row)
+        if m:
+            current = m.group(1).lower()
+            found[current] = row[m.end():].strip()
+        elif current and row.startswith("    ") and not _OTHER_LABEL.match(row):
+            found[current] += " " + row.strip()
+        else:
+            current = None
+    for key, value in found.items():
+        if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+            found[key] = value[1:-1]
+    return found["expected"], found["actual"]
+
+
+def segments(excerpt: str) -> list[tuple[str, bool]]:
+    """Split an excerpt into (text, changed) pieces at the [[ ]] marks."""
+    pieces: list[tuple[str, bool]] = []
+    rest = excerpt
+    while rest:
+        start = rest.find("[[")
+        end = rest.find("]]", start + 2) if start >= 0 else -1
+        if start < 0 or end < 0:
+            pieces.append((rest, False))
+            break
+        if start:
+            pieces.append((rest[:start], False))
+        pieces.append((rest[start + 2:end], True))
+        rest = rest[end + 2:]
+    return pieces

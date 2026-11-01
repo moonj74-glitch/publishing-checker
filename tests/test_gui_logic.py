@@ -475,5 +475,29 @@ class GuiLogic(BookTestCase):
         self.assertFalse(win.map_visible)
 
 
+    def test_comparison_card_shows_the_selected_difference(self):
+        manifest = self.make_book()
+        m, b, cmd = self.open_window()
+        win = self.window_of(cmd)
+        m.set(manifest)
+        b.set(self.changed_book())
+        self.run_check_now(cmd)
+        self.assertFalse(win.compare_visible)
+        card = self.tk.Text.return_value                  # both sides (stand-in widgets are shared)
+        card.insert.reset_mock()
+        finding_line = win.map_entries[1].line
+        win.jump(finding_line)
+        self.assertTrue(win.compare_visible)
+        self.assertTrue(win.compare_title_var.get().startswith("[D1] "))
+        pieces = [(c.args[1], c.args[2]) for c in card.insert.call_args_list]
+        self.assertIn(("noon", ("changed",)), pieces)
+        self.assertIn(("dawn", ("changed",)), pieces)
+        win.jump(1)                                        # not a difference: the card hides
+        self.assertFalse(win.compare_visible)
+        win.jump(finding_line)
+        win.show("Checking...")                            # a new view hides it too
+        self.assertFalse(win.compare_visible)
+
+
 if __name__ == "__main__":
     unittest.main()
