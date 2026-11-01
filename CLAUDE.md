@@ -49,23 +49,24 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 | `publishing_checker/saving.py`, `safe_directory.py`, `windows_directory.py` | Safe saving: private destination folders, pinned directory handles, atomic publication, inputs re-verified before writing and before publication. `save_report(..., extension=".json")` saves manifests from the editor with the same protections. |
 | `publishing_checker/limits.py`, `docx_limits.py`, `opc.py` | Resource limits (file sizes, characters, paragraphs, ZIP and XML budgets) and strict Word package validation. An exceeded limit is ERROR, never PASS, and names the file. |
 | `publishing_checker/cli.py` | Command line. |
-| `publishing_checker/gui.py` | The window: worker thread + queue polled with `root.after`; timers cancelled on close; 2-second input watcher; saving re-checks SHA-256. Banner, navigator, colour marks, find, Copy report, text size, menu, shortcuts, DPI awareness on Windows. Test hooks: the first three `StringVar`s are manifest, manuscript, status; buttons "Run check" and "Save report..." get their commands through `configure`; exactly one `insert` per `show`. |
-| `publishing_checker/report_view.py` | Pure functions: navigator outline, colour marks and banner text from a result/report; `tk_index` converts columns for Tk 8.6 (characters above U+FFFF count twice) and Tk 9. |
+| `publishing_checker/gui.py` | The window: worker thread + queue polled with `root.after`; timers cancelled on close; 2-second input watcher; saving re-checks SHA-256. Welcome page, banner, book map, navigator, colour marks, side-by-side comparison card, find, Copy report, text size, menu, shortcuts, DPI awareness on Windows, an icon drawn at 16-64 px. Test hooks: the first three `StringVar`s are manifest, manuscript, status; buttons "Run check" and "Save report..." get their commands through `configure`; exactly one `insert` per `show`. |
+| `publishing_checker/report_view.py` | Pure functions: navigator outline, colour marks, banner text, book-map layout (`book_map_layout`, `block_at`) and comparison excerpts (`excerpts`, `segments`) from a result/report; `tk_index` converts columns for Tk 8.6 (characters above U+FFFF count twice) and Tk 9. |
 | `publishing_checker/manifest_builder.py`, `manifest_editor.py` | Manifest editor logic (draft, validation in plain words, relative paths, heading suggestions) and its window. |
-| `tools/gui_selftest.py` | Drives the real window (12 items). `tools/benchmark.py` times and verifies. `tools/make_example.py` rebuilds the example `.docx` files. |
+| `tools/gui_selftest.py` | Drives the real window (13 items). `tools/benchmark.py` times and verifies. `tools/make_example.py` writes the whole example (the story text lives there) and derives the problem manuscript's four planted problems in code. |
 
 To recognise a new harmless Word element, add it to `METADATA_REASONS` **with its reason** and to
 the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KNOWN`,
 `GRID_KNOWN`). Never recognise by local name alone; compare full `{namespace}name` tags.
 
-## Status (2026-10-31)
+## Status (2026-11-01)
 
 | Version | Where | Notes |
 |---|---|---|
 | 1.0.0 | PR #1, `main` `fcc278a` | Verified on Windows (Python 3.14.7 / Tk 9.0): 87 and later 110 tests passed with 2 expected skips; real window exercised; launcher fallback to `python` worked. |
 | 1.1.0 - 1.3.1 | PRs #2-#4, `main` `54f29f5` | Linux evidence only. |
 | 1.3.2 security revision | pushed directly to `main` (`c8eb674`..`c9727b6`, 2026-10-23) | Resource limits, package validation, hardened saving. README records Windows Python 3.14.7: 271 tests, 267 passed, 4 platform skips. |
-| **1.4.0** | PR #5 from branch `claude/brave-wozniak-fl6puf` (ready for review, not merged) | Merges main's security revision with the unrecognised-content fix (1.3.2), limits that fit real books, the new window and the manifest editor. Release candidate, waiting for Windows verification. |
+| 1.4.0 | PR #5 (commit `a1b9fe3`, ZIP SHA-256 `10e0995e...2e0c`) | Superseded candidate, never released. |
+| **1.5.0** | PR #5 from branch `claude/brave-wozniak-fl6puf` (ready for review, not merged) | 1.4.0 plus the rewritten example story, the welcome page, the book map, the side-by-side comparison card and a sharper icon. Release candidate, waiting for Windows verification. |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session
 type (HTTP 403), and publication must follow Windows verification of the exact candidate anyway.
@@ -89,6 +90,11 @@ pull request and the release notes (it cannot be written into the commit it is b
    judgement call on the owner's security work; it is a separate commit so it can be reviewed or
    reverted on its own.
 4. **Window and manifest editor (1.4.0).** See README section 3.
+5. **1.5.0.** The example became a real short story ("The Lighthouse Keeper": Mara, Jonah,
+   Ellery Vance, the late Tobias) with the same four planted problems and key lines, so its
+   results and findings are unchanged; only the quoted paragraph/line numbers moved. The window
+   gained a welcome page, the book map (one coloured block per chapter, hover and click), a
+   side-by-side comparison card for the selected difference, and an icon drawn at 16-64 px.
 
 ## Commands (repository folder)
 
@@ -108,16 +114,16 @@ test. Screenshots for visual review: `import -window root -crop WxH+X+Y out.png`
 inside the same `xvfb-run`; run such scratch scripts with `-B` so no `__pycache__` is left. On
 Windows: `py -3 -B -m unittest discover -s tests -t .` and `py -3 -B tools\gui_selftest.py`.
 
-## Evidence for 1.4.0 (Linux only)
+## Evidence for 1.5.0 (Linux only)
 
-Measured 2026-10-31 on Linux 6.18 (shared cloud machine, 4 CPUs):
+Measured 2026-10-31/11-01 on Linux 6.18 (shared cloud machine, 4 CPUs):
 
-- Full suite, 308 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0.3), 3.11.18,
+- Full suite, 315 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0.3), 3.11.18,
   3.12.3 (Tk 8.6.14), 3.13.18 and 3.14.6 (Tk 9.0.3). Skips: 7 Windows-only security tests
   everywhere, plus the missing-Tkinter test where Tkinter is installed.
-- Real-window self-test: 12/12 on Tk 8.6.14 (Python 3.12.3) and Tk 9.0.3 (Python 3.14.6 and
-  3.10.20); longest pause during a 3-second check 22-24 ms. The colour-mark item checks exact
-  positions after an emoji on both Tk generations.
+- Real-window self-test: 13/13 on Tk 8.6.14 (Python 3.12.3) and Tk 9.0.3 (Python 3.14.6 and
+  3.10.20); longest pause during a 3-second check 22-25 ms. The colour-mark item checks exact
+  positions after an emoji on both Tk generations, and the comparison card's highlighted words.
 - Examples: clean gives PASS (exit 0); problems give DIFFERENCES with findings D1-D4 (exit 1).
   `example/` unchanged.
 - Benchmark: all scenarios CORRECT; 1.3.1 and 1.4.0 back to back took the same time (clean book
@@ -127,8 +133,9 @@ Measured 2026-10-31 on Linux 6.18 (shared cloud machine, 4 CPUs):
   in 3.1 s with about 310 MB peak memory.
 - Earlier evidence for the 1.3.2 reader change still holds: the 12 tests in
   `tests/test_unrecognized_content.py` gave 22 failures in 8 methods on 1.3.1.
-- Visual review: screenshots of the window (PASS, DIFFERENCES, jump, find) and the manifest editor
-  were inspected under Xvfb with the `clam` theme; `docs/window.png` is one of them. Windows uses
+- Visual review: screenshots of the window (welcome page, PASS, DIFFERENCES, book map hover, jump
+  with comparison card, find), the icon at each size and the manifest editor were inspected under
+  Xvfb with the `clam` theme; `docs/window.png` is one of them. Windows uses
   its native `vista` theme, which was not seen.
 
 **Limitations:** no `.docx` saved by real Microsoft Word exists on the build machine (fixtures
@@ -138,9 +145,10 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (308 tests, 3-5 explained skips); the real-window self-test
-(12 items); the window's look on Windows (sharp text, fits the screen, banner colours); native
-Open/Save dialogs; navigator, colour marks, find, Copy report, text size, Help menu; save, cancel,
+inside-the-ZIP message; the test suite (315 tests, 3-5 explained skips); the real-window self-test
+(13 items); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
+banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
+card, find, Copy report, text size, Help menu; save, cancel,
 both replace questions and refusal to overwrite an input; inputs changed after a check, during the
 save dialog and by choosing another file; closing during a check; spaces/Unicode folder names;
 long paths (complete PASS or clear ERROR); OneDrive online-only files online and offline (complete
@@ -155,18 +163,18 @@ platform's permissions.
 Not located. This session can reach only `moonj74-glitch/publishing-checker` and
 `moonj74-glitch/memoir-archive`; the latter was deliberately not opened because it likely holds
 personal memoir material, which the project rules exclude. No BCC code or version is known, and
-BCC was not changed. What BCC must handle after 1.3.2 / 1.4.0:
+BCC was not changed. What BCC must handle after 1.3.2 / 1.5.0:
 
 - Exit 0 now also covers more PASS (LIMITED COVERAGE) results (unrecognised Word content). If BCC
   needs full coverage, it must require the last line to be exactly `RESULT: PASS`.
 - A master document or a content part now gives exit 2 / `RESULT: ERROR`, which BCC must treat as
   "not checked".
 - A BCC that matches the prefix `RESULT: PASS` treats both kinds of PASS alike.
-- 1.4.0 changes no exit status, result line or report text.
+- 1.4.0 and 1.5.0 change no exit status, result line or report text.
 
 Ask Jason for BCC's repository or its calling code to confirm which of these applies.
 
-## Later (not in 1.4.0)
+## Later (not in 1.5.0)
 
 - Compare native footnotes and endnotes (now an ERROR).
 - Other formats: `.doc`, `.rtf`, `.odt`, `.pdf`, `.epub`, Strict Open XML `.docx`.
@@ -174,7 +182,7 @@ Ask Jason for BCC's repository or its calling code to confirm which of these app
 - Header and footer text comparison (now named as not checked).
 - Remembering recent files would need a settings file; not done, because the program writes
   nothing unasked. Drag-and-drop needs a non-standard Tk extension.
-- Anything the Windows verification of 1.4.0 finds (for example unrecognised elements in files
+- Anything the Windows verification of 1.5.0 finds (for example unrecognised elements in files
   saved by real Word).
 
 ## Working rules for AI sessions

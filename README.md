@@ -93,14 +93,19 @@ In the window you can select report text and copy it with **Ctrl+C**.
    manuscript (e.g. `My Book - check report.txt`); you can change it. **Copy report** puts the
    whole report on the clipboard, for example to paste into an e-mail.
 
-![The Publishing Checker window after checking the example with problems: an orange "DIFFERENCES FOUND" banner, the chapters and differences listed on the left, and difference D2 shown in the report with the changed dash marked in green (approved) and red (manuscript)](docs/window.png)
+![The Publishing Checker window after checking the example with problems: an orange "DIFFERENCES FOUND" banner, a row of three orange chapter blocks, the chapters and differences listed on the left, and difference D2 shown side by side above the report, the approved dash marked in green and the manuscript's hyphen in red](docs/window.png)
 
 *The window after checking the example with problems (screenshot taken on Linux; on Windows the buttons have the Windows look).*
 
-**The window.** A coloured banner gives the result at a glance: green PASS, amber PASS (LIMITED
-COVERAGE), orange DIFFERENCES FOUND, red CHECK INCOMPLETE, and grey "Out of date" as soon as a
-checked file changes. The panel on the left lists the chapters (with a tick or a cross) and every
-error, difference and note; click one to jump to it in the report. In the report, `[[ ]]` marks
+**The window.** It opens on a welcome page with the three steps and buttons for **New
+manifest...**, **Try the example** and the guide. After a check, a coloured banner gives the result
+at a glance: green PASS, amber PASS (LIMITED COVERAGE), orange DIFFERENCES FOUND, red CHECK
+INCOMPLETE, and grey "Out of date" as soon as a checked file changes. Below it, the **book map**
+shows one block per chapter (green matches, orange has problems, red incomplete; protected
+chapters are outlined): point at a block to see the chapter, click it to go there. The panel on
+the left lists the chapters (with a tick or a cross) and every error, difference and note; click
+one to jump to it in the report. Selecting a difference also shows its approved and manuscript
+wording **side by side** above the report, in a larger font, with the changed words highlighted. In the report, `[[ ]]` marks
 what differs: green in the approved text (Expected), red in the manuscript (Actual). **Ctrl+F**
 finds text in the report (**F3** for the next match), **Ctrl++** and **Ctrl+-** change the text
 size, and **Help > How to check a book** is a one-page guide. All of this only presents the
@@ -251,6 +256,10 @@ needs complete coverage must also require the last line to be exactly `RESULT: P
 illustrated Word files that the first 1.3.2 safety limits refused with `RESULT: ERROR` are now
 checked normally (see Security limits). The window and the manifest editor are new; they
 present and prepare checks, and decide nothing themselves.
+*Changed in 1.5.0:* results are unchanged. The window adds a welcome page, the book map and the
+side-by-side comparison. The example is now a real short story ("The Lighthouse Keeper": Mara,
+Jonah, the harbor master Ellery Vance and her late grandfather Tobias); it has the same four
+planted problems, but its report quotes different paragraph and line numbers.
 
 ### What a PASS proves, and what it does not
 
@@ -369,12 +378,14 @@ the window's banner, navigator and colour marks, and the manifest editor's logic
 `python tools/make_example.py` regenerates the example `.docx` files.
 
 **Real-window test.** `py -3 -B tools\gui_selftest.py` (Windows) or `python3 -B tools/gui_selftest.py`
-opens the actual window and drives it automatically (12 items). It covers invalid then valid input,
+opens the actual window and drives it automatically (13 items). It covers invalid then valid input,
 responsiveness during a 3-second check, Ctrl+C copying, saving, cancelling, overwriting and refusing
 to overwrite an input, input files edited after and during a check, changing the selected file
 mid-check, closing the window mid-check, the navigator and the exact position of the colour marks
 (with an emoji, which Tk 8.6 and Tk 9 count differently), find, Copy report and text size, and the
-manifest editor from adding files to a saved manifest that passes. It uses artificial files in a
+manifest editor from adding files to a saved manifest that passes, the welcome page, its example
+button and the book map (hover and click), and the side-by-side comparison. It uses artificial
+files in a
 temporary folder whose
 path has spaces and non-ASCII characters. It prints PASS/FAIL per item and exits 0 only if all
 pass. It cannot judge how the window looks or click the native file dialogs (it supplies their
@@ -386,8 +397,10 @@ between runs as the machine's load changed: a clean 120,000-word book (40 chapte
 and manuscript) checked in 0.1-0.25 s; with every paragraph edited, 0.55-1.1 s, with all 1,200
 changes correctly identified. Versions 1.3.0 and 1.3.1, and later 1.3.1 and 1.4.0, measured back to
 back took the same time. A 250,000-word Word manuscript with ordinary direct formatting (about
-556,000 XML elements) passed in about 3 s using about 300 MB of memory (version 1.4.0). A 300,000-word book with about ten edits in every paragraph took about
-12 s (version 1.3.0; the window stays responsive meanwhile). Times on other computers will differ.
+556,000 XML elements) passed in about 3 s using about 300 MB of memory (version 1.4.0). A
+300,000-word book with about ten edits in every paragraph took about 12 s (version 1.3.0; the
+window stays responsive meanwhile). Version 1.5.0 changes only the window and the example, not
+the check. Times on other computers will differ.
 
 ### Verified on Windows
 
@@ -405,13 +418,13 @@ The expanded 110-test suite was also verified on Windows: 108 passed and the sam
 were skipped.
 
 These Windows results are for version 1.0.0. The automated tests of the 1.3.2 security revision
-were also run on Windows (see Security limits below). Versions 1.1.0 to 1.4.0 have **not yet been
+were also run on Windows (see Security limits below). Versions 1.1.0 to 1.5.0 have **not yet been
 verified on Windows by hand**: the launchers, the real window with its background check, the
 manifest editor, the native file dialogs, and Windows paths.
 
-For version 1.4.0 the real window was tested on **Linux** with `tools/gui_selftest.py` on a virtual
+For version 1.5.0 the real window was tested on **Linux** with `tools/gui_selftest.py` on a virtual
 display, with both Tk generations: Python 3.12.3 with Tk 8.6.14, and Python 3.14.6 with Tk 9.0.3
-(the Tk generation of current Windows Python installers). All 12 items passed on both, and the
+(the Tk generation of current Windows Python installers). All 13 items passed on both, and the
 longest pause of the window during a 3-second check was about 25 ms. This is evidence for the
 window logic, not for Windows.
 
@@ -425,7 +438,7 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
 2. In Command Prompt: `py -3 -B -m unittest discover -s tests -t .` (or `python` instead of
    `py -3`): expect OK, with skips only for the missing-Tkinter test, the two Unix-only tests
    and (without Developer Mode) symbolic links.
-3. `py -3 -B tools\gui_selftest.py`: expect "12 passed, 0 failed".
+3. `py -3 -B tools\gui_selftest.py`: expect "13 passed, 0 failed".
 4. Double-click `Start Publishing Checker.bat`. Check the example: Browse to `example\manifest.json`
    and `example\assembled_clean.docx`, click Run check, select some report text and press Ctrl+C
    (paste it into Notepad), click Save report..., Cancel, Save again, confirm that the native
