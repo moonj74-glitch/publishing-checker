@@ -347,6 +347,8 @@ class GuiLogic(BookTestCase):
             self.tk.Tk.return_value.destroy.assert_called_once()
             # Regression: pending timers are cancelled, so none fires after the window is gone.
             self.tk.Tk.return_value.after_cancel.assert_called()
+            # ...including the progress bar's own Tcl timer (1.5.0 printed "application has been destroyed").
+            self.tk.ttk.Progressbar.return_value.stop.assert_called()
             inserts = self.box.insert.call_count
             time.sleep(0.8)                           # the worker finishes after the close
             self.finish()

@@ -58,7 +58,7 @@ To recognise a new harmless Word element, add it to `METADATA_REASONS` **with it
 the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KNOWN`,
 `GRID_KNOWN`). Never recognise by local name alone; compare full `{namespace}name` tags.
 
-## Status (2026-11-01)
+## Status (2026-11-05)
 
 | Version | Where | Notes |
 |---|---|---|
@@ -66,7 +66,7 @@ the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KN
 | 1.1.0 - 1.3.1 | PRs #2-#4, `main` `54f29f5` | Linux evidence only. |
 | 1.3.2 security revision | pushed directly to `main` (`c8eb674`..`c9727b6`, 2026-10-23) | Resource limits, package validation, hardened saving. README records Windows Python 3.14.7: 271 tests, 267 passed, 4 platform skips. |
 | 1.4.0 | PR #5 (commit `a1b9fe3`, ZIP SHA-256 `10e0995e...2e0c`) | Superseded candidate, never released. |
-| **1.5.0** | PR #5 from branch `claude/brave-wozniak-fl6puf` (ready for review, not merged) | 1.4.0 plus the rewritten example story, the welcome page, the book map, the side-by-side comparison card and a sharper icon. Release candidate, waiting for Windows verification. |
+| **1.5.0** | PR #5 from branch `claude/brave-wozniak-fl6puf` (ready for review, not merged) | 1.4.0 plus the rewritten example story, the welcome page, the book map, the side-by-side comparison card and a sharper icon. Release candidate, waiting for Windows verification. 2026-11-05: one window fix added (closing during a check left the progress bar's Tcl timer running; it printed "application has been destroyed"), so the candidate commit and its ZIP SHA-256 changed: rebuild the ZIP from the branch tip before Windows verification. |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session
 type (HTTP 403), and publication must follow Windows verification of the exact candidate anyway.
@@ -138,6 +138,11 @@ Measured 2026-10-31/11-01 on Linux 6.18 (shared cloud machine, 4 CPUs):
   Xvfb with the `clam` theme; `docs/window.png` is one of them. Windows uses
   its native `vista` theme, which was not seen.
 
+Re-checked 2026-11-05 after the close fix (same Linux machine type): full suite OK on Python
+3.11, 3.12.3 (Tk 8.6.14), 3.13.16 and 3.14.6 (Tk 9.0); real-window self-test 13/13 on Tk 8.6.14 and
+Tk 9.0 with no Tcl error printed; both examples and the benchmark correct. The new assertion in
+`test_closing_during_a_check` fails without the fix.
+
 **Limitations:** no `.docx` saved by real Microsoft Word exists on the build machine (fixtures
 imitate Word's markup); the Windows look, DPI scaling, native dialogs and clipboard were not
 seen. `WINDOWS-CHECKLIST.md` covers them.
@@ -160,19 +165,15 @@ platform's permissions.
 
 ## BCC (the program that calls this checker)
 
-Not located. This session can reach only `moonj74-glitch/publishing-checker` and
-`moonj74-glitch/memoir-archive`; the latter was deliberately not opened because it likely holds
-personal memoir material, which the project rules exclude. No BCC code or version is known, and
-BCC was not changed. What BCC must handle after 1.3.2 / 1.5.0:
-
-- Exit 0 now also covers more PASS (LIMITED COVERAGE) results (unrecognised Word content). If BCC
-  needs full coverage, it must require the last line to be exactly `RESULT: PASS`.
-- A master document or a content part now gives exit 2 / `RESULT: ERROR`, which BCC must treat as
-  "not checked".
-- A BCC that matches the prefix `RESULT: PASS` treats both kinds of PASS alike.
-- 1.4.0 and 1.5.0 change no exit status, result line or report text.
-
-Ask Jason for BCC's repository or its calling code to confirm which of these applies.
+Located 2026-11-05: `moonj74-glitch/book-command-center` (`bookcc/logic.py`, `run_check`). It runs
+`python -m publishing_checker <manifest> <manuscript> --save-report <file>` with this repository as
+the working folder. Version 0.4.2 (and its repair PR #1) certified on exit status 0 alone, so
+PASS (LIMITED COVERAGE) was shown as "certified". Branch `fix/checker-coverage-0.4.3` there reads
+the saved report's last line, certifies only `RESULT: PASS` with complete inputs, treats a missing
+or contradictory last line as an error, and re-reads earlier certified checks. Verified end to end
+against this repository's 1.5.0 candidate and main 1.3.2: full PASS (certified), a typed footer
+(exit 0, `RESULT: PASS (LIMITED COVERAGE)`, not certified) and a changed paragraph (exit 1,
+DIFFERENCES). The unfixed BCC certified the footer case. Nothing in this repository changed for it.
 
 ## Later (not in 1.5.0)
 

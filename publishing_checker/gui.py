@@ -1095,6 +1095,9 @@ class CheckerWindow:
             except self.tk.TclError:
                 pass
         self.timers.clear()
+        # The progress bar runs its own Tcl timer while a check is running; stop it too, or it
+        # fires after the window is gone and prints a Tcl error (seen in the console on Windows).
+        self.stop_progress()
         try:
             self.root.destroy()
         except self.tk.TclError:
