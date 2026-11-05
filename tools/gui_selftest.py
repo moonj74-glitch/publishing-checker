@@ -81,8 +81,13 @@ class Dialogs:
          filedialog.askopenfilenames) = self._saved
 
 
+BACKGROUND_ERRORS = []  # Tcl background errors (for example a timer firing after its window closed)
+
+
 def new_window():
     root = tk.Tk()
+    # Record Tcl background errors instead of letting Tcl print them: any is a failure.
+    root.tk.createcommand("bgerror", lambda *msg: BACKGROUND_ERRORS.append(" ".join(map(str, msg))))
     win = gui.CheckerWindow(root, tk, filedialog, messagebox, ScrolledText)
     root.update()
     return root, win
@@ -373,6 +378,15 @@ def t_close(manifest, book, dialogs):
         assert done.wait(10), "worker did not finish"
         time.sleep(0.2)
         assert not errors, f"worker raised: {errors}"
+        probe = tk.Tk()                                # let any timer left behind by the closed window fire
+        try:
+            end = time.monotonic() + 0.4
+            while time.monotonic() < end:
+                probe.update()
+                time.sleep(0.01)
+        finally:
+            probe.destroy()
+        assert not BACKGROUND_ERRORS, f"a timer fired after the window closed: {BACKGROUND_ERRORS[0].splitlines()[0]}"
     finally:
         gui.run_check = real
         threading.excepthook = old_hook
@@ -544,7 +558,9 @@ def main():
         print(f"{status}  {name}" + (f"  ({detail.splitlines()[0]})" if detail else ""))
         if status == "FAIL":
             print("      " + "\n      ".join(detail.splitlines()[1:]))
-    failed = sum(1 for r in RESULTS if r[0] == "FAIL")
+    if BACKGROUND_ERRORS:
+        print("FAIL  Tcl background errors during the self-test:\n      " + "\n      ".join(e.splitlines()[0] for e in BACKGROUND_ERRORS))
+    failed = sum(1 for r in RESULTS if r[0] == "FAIL") + (1 if BACKGROUND_ERRORS else 0)
     print(f"{len(RESULTS) - failed} passed, {failed} failed.  "
           "Not covered: visual appearance and the native file dialogs (answers were supplied by the script).")
     return 1 if failed else 0

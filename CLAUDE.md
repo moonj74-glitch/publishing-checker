@@ -58,7 +58,7 @@ To recognise a new harmless Word element, add it to `METADATA_REASONS` **with it
 the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KNOWN`,
 `GRID_KNOWN`). Never recognise by local name alone; compare full `{namespace}name` tags.
 
-## Status (2026-11-01)
+## Status (2026-11-05)
 
 | Version | Where | Notes |
 |---|---|---|
@@ -67,6 +67,7 @@ the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KN
 | 1.3.2 security revision | pushed directly to `main` (`c8eb674`..`c9727b6`, 2026-10-23) | Resource limits, package validation, hardened saving. README records Windows Python 3.14.7: 271 tests, 267 passed, 4 platform skips. |
 | 1.4.0 | PR #5 (commit `a1b9fe3`, ZIP SHA-256 `10e0995e...2e0c`) | Superseded candidate, never released. |
 | **1.5.0** | PR #5 from branch `claude/brave-wozniak-fl6puf` (ready for review, not merged) | 1.4.0 plus the rewritten example story, the welcome page, the book map, the side-by-side comparison card and a sharper icon. Release candidate, waiting for Windows verification. |
+| 1.5.0 + close fix | branch `fix/close-during-check-progress` (on `e169733`, not merged) | Closing the window during a check left the moving progress bar's own Tk timer running; it fired after the window was gone (Tcl "application has been destroyed" trace on the console). `close()` now stops the bar. The self-test records Tcl background errors and fails on any. No result, exit status or report change. If taken into PR #5, the candidate ZIP and its SHA-256 must be rebuilt before Windows verification. |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session
 type (HTTP 403), and publication must follow Windows verification of the exact candidate anyway.
@@ -138,6 +139,15 @@ Measured 2026-10-31/11-01 on Linux 6.18 (shared cloud machine, 4 CPUs):
   Xvfb with the `clam` theme; `docs/window.png` is one of them. Windows uses
   its native `vista` theme, which was not seen.
 
+Re-checked 2026-11-05 on a fresh Linux 6.18 container (candidate `e169733`, then the close fix):
+full suite OK on Python 3.11.17, 3.12.3 (Tk 8.6.14) and 3.13.17 (7 Windows-only skips, plus the
+missing-Tkinter test where Tk is installed); real-window self-test 13/13 on Tk 8.6.14 after the
+fix (before it, 13/13 printed with a Tcl background-error trace from item "Closing the window
+during a check"); both examples as documented with `example/` unchanged; benchmark all CORRECT;
+an edge-input probe (BOM/CRLF, cp1252, empty, missing source, empty chapter list, manuscript that
+is a source, bad JSON, duplicate headings, damaged .docx) gave no PASS where one was not earned and
+no traceback. Tk 9 and Windows were not available.
+
 **Limitations:** no `.docx` saved by real Microsoft Word exists on the build machine (fixtures
 imitate Word's markup); the Windows look, DPI scaling, native dialogs and clipboard were not
 seen. `WINDOWS-CHECKLIST.md` covers them.
@@ -160,19 +170,22 @@ platform's permissions.
 
 ## BCC (the program that calls this checker)
 
-Not located. This session can reach only `moonj74-glitch/publishing-checker` and
-`moonj74-glitch/memoir-archive`; the latter was deliberately not opened because it likely holds
-personal memoir material, which the project rules exclude. No BCC code or version is known, and
-BCC was not changed. What BCC must handle after 1.3.2 / 1.5.0:
+Located 2026-11-05: `moonj74-glitch/book-command-center` (BCC 0.4.2 on `main` and on
+`fix/security-and-database-startup`, PR #1). It runs `python -m publishing_checker MANIFEST
+MANUSCRIPT --save-report FILE` from `publishing_checker_dir` and, in 0.4.2, decided "certified"
+from the exit status alone, so a PASS (LIMITED COVERAGE) could be recorded as certified complete.
 
-- Exit 0 now also covers more PASS (LIMITED COVERAGE) results (unrecognised Word content). If BCC
-  needs full coverage, it must require the last line to be exactly `RESULT: PASS`.
-- A master document or a content part now gives exit 2 / `RESULT: ERROR`, which BCC must treat as
-  "not checked".
-- A BCC that matches the prefix `RESULT: PASS` treats both kinds of PASS alike.
-- 1.4.0 and 1.5.0 change no exit status, result line or report text.
+Fixed in BCC 0.4.3 on branch `fix/checker-coverage-and-clean-start` (built on PR #1, not merged):
+BCC now requires exit 0 **and** the report's last line exactly `RESULT: PASS` for a full pass;
+`RESULT: PASS (LIMITED COVERAGE)`, exit 0 without a readable result line, DIFFERENCES (exit 1)
+and ERROR (exit 2, including a master document or content part) are distinct and never certified.
+Verified end to end against this 1.5.0 candidate (`e169733`) through BCC's own `run_check`:
+matching text gives PASS (certified), a Word manuscript with a picture gives PASS (LIMITED
+COVERAGE) (exit 0, not certified), a changed word gives DIFFERENCES. BCC re-reads the saved reports
+of its earlier certified results once and withdraws certification from limited-coverage passes.
 
-Ask Jason for BCC's repository or its calling code to confirm which of these applies.
+The contract this checker must keep for BCC: exit statuses 0/1/2 and the four `RESULT:` last
+lines, unchanged (see "Rules that do not change").
 
 ## Later (not in 1.5.0)
 

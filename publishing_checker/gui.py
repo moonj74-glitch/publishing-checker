@@ -1095,6 +1095,7 @@ class CheckerWindow:
             except self.tk.TclError:
                 pass
         self.timers.clear()
+        self.stop_progress()              # the moving bar has its own Tk timer; stop it too
         try:
             self.root.destroy()
         except self.tk.TclError:
