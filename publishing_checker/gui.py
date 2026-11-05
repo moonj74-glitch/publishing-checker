@@ -1096,6 +1096,10 @@ class CheckerWindow:
                 pass
         self.timers.clear()
         try:
+            self.progress.stop()          # the progress bar has its own internal timer; left running it fires after destroy
+        except self.tk.TclError:
+            pass
+        try:
             self.root.destroy()
         except self.tk.TclError:
             pass

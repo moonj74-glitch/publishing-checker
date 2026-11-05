@@ -133,6 +133,10 @@ Measured 2026-10-31/11-01 on Linux 6.18 (shared cloud machine, 4 CPUs):
   in 3.1 s with about 310 MB peak memory.
 - Earlier evidence for the 1.3.2 reader change still holds: the 12 tests in
   `tests/test_unrecognized_content.py` gave 22 failures in 8 methods on 1.3.1.
+- 2026-11-05 (Linux, Xvfb, Python 3.12.3 with Tk 8.6.14; not Windows): full suite 315 tests OK (7 Windows-only skips); real-window
+  self-test 13/13. Found and fixed one stray Tcl error: closing the window during a check left the progress bar's
+  own timer running ("can't invoke winfo command: application has been destroyed"). `close()` now stops the bar first;
+  the self-test output has no such line afterwards.
 - Visual review: screenshots of the window (welcome page, PASS, DIFFERENCES, book map hover, jump
   with comparison card, find), the icon at each size and the manifest editor were inspected under
   Xvfb with the `clam` theme; `docs/window.png` is one of them. Windows uses
@@ -160,19 +164,18 @@ platform's permissions.
 
 ## BCC (the program that calls this checker)
 
-Not located. This session can reach only `moonj74-glitch/publishing-checker` and
-`moonj74-glitch/memoir-archive`; the latter was deliberately not opened because it likely holds
-personal memoir material, which the project rules exclude. No BCC code or version is known, and
-BCC was not changed. What BCC must handle after 1.3.2 / 1.5.0:
+Located and checked (2026-11-05): `moonj74-glitch/book-command-center`. Its `run_check` (`bookcc/logic.py`) used to
+treat exit 0 as "certified", so a PASS (LIMITED COVERAGE) was shown as a full pass. Branch
+`claude/checker-coverage-and-seed` in that repository now reads the report's last `RESULT:` line, certifies only a
+plain `RESULT: PASS` (with a complete chapter list), shows LIMITED COVERAGE as NOT certified, fails closed on an
+unrecognised line, and judges older stored checks again from their saved report. Its tests include a run against this
+checker (`PUBLISHING_CHECKER_DIR=<this folder>`): a plain Word file and a Word file with header text both exit 0 and
+are told apart by the last line. On 1.5.0 that test passes. What BCC must handle, and now does:
 
-- Exit 0 now also covers more PASS (LIMITED COVERAGE) results (unrecognised Word content). If BCC
-  needs full coverage, it must require the last line to be exactly `RESULT: PASS`.
-- A master document or a content part now gives exit 2 / `RESULT: ERROR`, which BCC must treat as
-  "not checked".
-- A BCC that matches the prefix `RESULT: PASS` treats both kinds of PASS alike.
+- Exit 0 covers both kinds of PASS; full coverage needs the last line to be exactly `RESULT: PASS`.
+- A master document or a content part gives exit 2 / `RESULT: ERROR`: BCC records "ERROR - CHECK INCOMPLETE", not certified.
+- Exit 1 with a `RESULT: PASS` line, or exit 0 with a missing or unknown last line, is not a pass in BCC.
 - 1.4.0 and 1.5.0 change no exit status, result line or report text.
-
-Ask Jason for BCC's repository or its calling code to confirm which of these applies.
 
 ## Later (not in 1.5.0)
 
