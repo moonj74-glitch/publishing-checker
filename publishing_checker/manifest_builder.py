@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from .limits import MAX_CHAPTERS
 from .manifest import load_manifest
 from .normalize import normalize
+from . import notes
 from .readers import SUPPORTED_EXTENSIONS, TXT_BREAK_MODES, read_document
 
 # Where a heading came from (shown in the editor).
@@ -144,7 +145,7 @@ def suggest_headings(draft: Draft, manuscript: str = "") -> dict[int, tuple[str,
         for i in wanted:
             paras = _paragraphs(draft.chapters[i].source, draft.txt_paragraph_breaks)
             if paras:
-                suggestions[i] = (paras[0], FROM_FILE)
+                suggestions[i] = (notes.plain(paras[0]), FROM_FILE)
         return suggestions
     if not manuscript or not os.path.isfile(manuscript):
         return {}
@@ -161,6 +162,6 @@ def suggest_headings(draft: Draft, manuscript: str = "") -> dict[int, tuple[str,
         except ValueError:
             continue
         if i in wanted and start > 0:
-            suggestions[i] = (book[start - 1], FROM_MANUSCRIPT)
+            suggestions[i] = (notes.plain(book[start - 1]), FROM_MANUSCRIPT)
         position = start + len(paras)
     return suggestions

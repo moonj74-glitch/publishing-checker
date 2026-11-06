@@ -22,12 +22,13 @@ HEADLINES = {
 NOT_CERTIFIED = ("A matching text does not certify formatting or layout, factual accuracy, that the "
                  "manifest lists the right source versions, or readiness for publication.")
 
-SCOPE = ("Scope: main-body text only - chapter headings, chapter order and the text of every "
-         "non-empty paragraph, compared exactly after normalizing only spacing/line wrapping, "
+SCOPE = ("Scope: main-body text and the text of native footnotes/endnotes - chapter headings, "
+         "chapter order, the text of every non-empty paragraph and each note's text and place, "
+         "compared exactly after normalizing only spacing/line wrapping, "
          "invisible soft hyphens and zero-width spaces, and Unicode composition (README section 5). "
          "Not checked: formatting and layout, empty paragraphs and page breaks, table layout, "
-         "images and any text inside them, headers/footers, comments, whether the manifest lists "
-         "the right files, or fitness for publication.")
+         "images and any text inside them, headers/footers, note numbering, comments, whether the "
+         "manifest lists the right files, or fitness for publication.")
 
 WIDTH = 78
 

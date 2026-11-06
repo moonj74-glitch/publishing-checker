@@ -23,6 +23,7 @@ from .limits import (ResourceLimit, bounded_read, check_paragraphs, MAX_FILE_BYT
 
 from .findings import ERROR, NOTE, Finding, Paragraph
 from .normalize import normalize
+from . import notes as note_text
 
 SUPPORTED_EXTENSIONS = (".txt", ".docx")
 # Finding kind for content that is present in a file but outside what the
@@ -225,8 +226,8 @@ REPORTED_REASONS = {
     "delText": "deleted text of a tracked change (ERROR)",
     "delInstrText": "deleted field code of a tracked change (ERROR)",
     "altChunk": "embedded document (ERROR)", "subDoc": "linked subdocument (ERROR)",
-    "sym": "inserted symbol (ERROR)", "footnoteReference": "native footnote (ERROR)",
-    "endnoteReference": "native endnote (ERROR)", "commentReference": "comment (not checked)",
+    "sym": "inserted symbol (ERROR)", "footnoteReference": "native footnote (its text is compared)",
+    "endnoteReference": "native endnote (its text is compared)", "commentReference": "comment (not checked)",
     "drawing": "picture or drawing (not checked)", "pict": "picture or drawing (not checked)",
     "object": "embedded object (not checked)", "contentPart": "ink or other content part (ERROR)",
     "ruby": "phonetic guide (its text is reported as omitted)",
@@ -249,6 +250,8 @@ RUN_KNOWN = {_q[n] for n in ("rPr", "lastRenderedPageBreak", "fldChar", "instrTe
                              *GENERATED_TEXT)}
 GRID_KNOWN = {_q[n] for n in _RANGES | {"del", "moveFrom"}}   # inside tables and rows
 GRAPHICS = {_q[n] for n in ("drawing", "pict", "object", "contentPart")}
+NOTE_REFS = {_q["footnoteReference"]: "footnote", _q["endnoteReference"]: "endnote"}
+NOTE_SPECIAL = {"separator", "continuationSeparator", "continuationNotice"}
 
 PREFIXES = {W: "w", MC: "mc", M: "m",
             "http://schemas.openxmlformats.org/officeDocument/2006/relationships": "r",
@@ -415,6 +418,65 @@ def _header_footer_text(zf: zipfile.ZipFile, part: str) -> tuple[int, str, bool]
             count += 1
             first = first or text or "non-text visual content"
     return count, first, unreadable
+
+
+def _load_notes(zf: zipfile.ZipFile, part: str) -> dict:
+    """The document's footnote and endnote parts.
+
+    Returns {kind: (notes by number, problem)}. A document without a notes
+    part has no notes ({}). A part that is referenced but missing, external,
+    unreadable, ambiguous or malformed is a problem; it only matters (as an
+    ERROR) if the main text refers to a note of that kind, because Word shows
+    only notes that are referred to (Word files usually carry a notes part
+    with just the separator lines even when there are no notes).
+    """
+    try:
+        rels = _relationships(zf, part)
+    except ResourceLimit:
+        raise
+    except Exception as exc:
+        return {kind: (None, f"its relationship list cannot be read ({exc})") for kind in note_text.KINDS}
+    found = {}
+    for kind in note_text.KINDS:
+        plural = kind + "s"
+        targets = [rel for rel in rels if rel.get("Type") == opc.OFFICE_REL + plural]
+        if not targets:
+            found[kind] = ({}, None)
+            continue
+        if len(targets) > 1:
+            found[kind] = (None, f"it references more than one {kind}s part")
+            continue
+        if targets[0].get("TargetMode") == "External":
+            found[kind] = (None, f"its {kind} text is stored outside the file")
+            continue
+        try:
+            name = _target(part, targets[0])
+            root = _read_zip_xml(zf, name)
+        except ResourceLimit:
+            raise
+        except Exception as exc:
+            found[kind] = (None, f"its {kind}s part cannot be read ({exc})")
+            continue
+        if root is None:
+            found[kind] = (None, f"its {kind}s part {name} is referenced but missing")
+            continue
+        if root.tag != _w(plural):
+            found[kind] = (None, f"its {kind}s part has an unsupported root")
+            continue
+        by_number, problem = {}, None
+        for child in root:
+            if child.tag != _w(kind):
+                continue   # never displayed: Word shows only notes that are referred to
+            number = child.get(_w("id"))
+            if number is None or not re.fullmatch(r"-?[0-9]{1,9}", number):
+                problem = f"its {kind}s part has a {kind} without a valid number"
+                break
+            if number in by_number:
+                problem = f"its {kind}s part has two {kind}s numbered {number}"
+                break
+            by_number[number] = child
+        found[kind] = (None, problem) if problem else (by_number, None)
+    return found
 
 
 def _literal_text(root: ET.Element) -> str:
@@ -595,8 +657,14 @@ class _StyleInfo:
         return self.defaults_numbered if number is None else number
 
 
+@dataclass(frozen=True)
+class _NoteRef:
+    kind: str           # "footnote" or "endnote"
+    number: str | None  # w:id of the note
+
+
 class _DocxExtractor:
-    def __init__(self, name: str, styles: _StyleInfo):
+    def __init__(self, name: str, styles: _StyleInfo, notes: dict | None = None):
         self.name = name
         self.styles = styles
         self.paragraphs: list[Paragraph] = []
@@ -607,6 +675,13 @@ class _DocxExtractor:
         self.unrecognized: dict[tuple[str, str], list] = {}   # (name, position) -> [count, has text]
         self.symbol_fonts: set[str] = set()   # symbol fonts applying to runs that contain text
         self._pstyle: str | None = None
+        self.notes = notes or {}
+        self.note_counts = {kind: 0 for kind in note_text.KINDS}
+        self.note_problems: list[str] = []
+        self.used_notes: set[tuple[str, str]] = set()
+        self.in_note: str | None = None   # kind of the note being read, if any
+        self.note_paragraphs: list[str] = []
+        self.body_count = 0
 
     def unrecognised(self, el: ET.Element, position: str) -> None:
         entry = self.unrecognized.setdefault((_qname(el), position), [0, False])
@@ -724,20 +799,62 @@ class _DocxExtractor:
             numbered = direct_num.get(_w("val"), "0") != "0"
         else:
             numbered = self.styles.paragraph_numbered(pstyle)
-        parts: list[str] = []
-        hidden: list[str] = []
+        parts: list = []    # text, plus _NoteRef where a note is referred to
+        hidden: list = []
         self._pstyle = pstyle
         self.inline(p, parts, hidden, self.styles.paragraph_hidden(pstyle))
-        text = normalize("".join(parts))
+        refs = [x for x in parts if isinstance(x, _NoteRef)]
+        text = _with_note_marks(parts)
         if hidden:
-            self.hidden_excerpts.append(normalize("".join(hidden)))
+            self.hidden_excerpts.append(normalize("".join(x for x in hidden if isinstance(x, str)))
+                                        or "(a hidden note reference)")
         if numbered:  # even an empty numbered paragraph shows a generated number
-            self.numbered_excerpts.append(text or "(empty paragraph)")
+            self.numbered_excerpts.append(note_text.display(text) or "(empty paragraph)")
+        if self.in_note:
+            if refs:
+                self.note_problems.append(f"has a {refs[0].kind} reference inside a {self.in_note}")
+            if text:
+                self.note_paragraphs.append(text)
+            return
         if not text:
             return
-        n = len(self.paragraphs) + 1
+        self.body_count += 1
+        n = self.body_count
         loc = f"paragraph {n}" + (f" ({where})" if where else "")
         self.paragraphs.append(Paragraph(text, loc))
+        for ref in refs:
+            self.note(ref, n)
+
+    def note(self, ref: "_NoteRef", n: int) -> None:
+        """Add the text of the note referred to from body paragraph n."""
+        kind = ref.kind
+        notes, problem = self.notes.get(kind, ({}, None))
+        if problem:
+            self.note_problems.append(problem)
+            return
+        el = notes.get(ref.number) if ref.number is not None else None
+        if el is None:
+            self.note_problems.append(f"refers to {kind} {ref.number or '(no number)'}, but the file has no "
+                                      f"{kind} text with that number")
+            return
+        if el.get(_w("type"), "normal") in NOTE_SPECIAL:
+            self.note_problems.append(f"refers to {kind} {ref.number}, which is a separator line, not a note")
+            return
+        if (kind, ref.number) in self.used_notes:
+            self.note_problems.append(f"refers to {kind} {ref.number} more than once")
+            return
+        self.used_notes.add((kind, ref.number))
+        self.note_counts[kind] += 1
+        where = f"{kind} to paragraph {n}"
+        self.in_note, self.note_paragraphs = kind, []
+        try:
+            self.blocks(el, where, "in a note")
+        finally:
+            self.in_note = None
+        texts, self.note_paragraphs = self.note_paragraphs, []
+        for i, text in enumerate(texts):
+            loc = where + (f", part {i + 1} of {len(texts)}" if len(texts) > 1 else "")
+            self.paragraphs.append(Paragraph(note_text.prefix(kind, i > 0) + text, loc))
 
     def inline(self, parent: ET.Element, parts: list[str], hidden: list[str], para_hidden: bool) -> None:
         for child in parent:
@@ -780,12 +897,36 @@ class _DocxExtractor:
                 out.append("-")
             elif tag == _q["softHyphen"]:
                 continue
+            elif tag in NOTE_REFS:
+                out.append(_NoteRef(NOTE_REFS[tag], child.get(_w("id"))))
             elif tag in RUN_KNOWN:
                 continue  # metadata, or reported by the feature scan
             elif tag == "{%s}AlternateContent" % MC:
                 self.alternate(child, "in a run")
             else:
                 self.unrecognised(child, "in a run")
+
+
+def _with_note_marks(parts: list) -> str:
+    """Normalize a paragraph's text, with a note marker at each note reference.
+
+    Markers are inserted after normalization (through a placeholder that does
+    not occur in the paragraph), so normalization cannot remove them and
+    spaces around a reference are compared exactly as written.
+    """
+    if not any(isinstance(x, _NoteRef) for x in parts):
+        return normalize("".join(parts))
+    strings = "".join(x for x in parts if isinstance(x, str))
+    holder = next(chr(c) for c in range(0xE000, 0xF900) if chr(c) not in strings)
+    text = normalize("".join(holder if isinstance(x, _NoteRef) else x for x in parts))
+    pieces = text.split(holder)
+    refs = [x for x in parts if isinstance(x, _NoteRef)]
+    assert len(pieces) == len(refs) + 1
+    out = [pieces[0]]
+    for ref, piece in zip(refs, pieces[1:]):
+        out.append(note_text.reference(ref.kind))
+        out.append(piece)
+    return "".join(out)
 
 
 def _excerpt(text: str, limit: int = 80) -> str:
@@ -811,6 +952,7 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
             root = _read_zip_xml(zf, part)
             styles, styles_problem = _load_styles(zf, part)
             hf_count, hf_text, hf_unreadable = _header_footer_text(zf, part)
+            notes = _load_notes(zf, part)
     except zipfile.BadZipFile:
         error("Unreadable input", "is not a valid .docx file. It may be damaged, password-protected, "
               "or an older .doc file renamed to .docx.")
@@ -843,10 +985,20 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
     # version (<mc:Choice>) and a compatibility copy (<mc:Fallback>). Fallback
     # copies are counted only for features the rest of the document lacks, so
     # one picture is not reported as two (and nothing is ever missed).
-    fallback = {id(el) for fb in body.iter("{%s}Fallback" % MC) for el in fb.iter()}
+    # Notes referred to from the main text are displayed with it, so they are
+    # scanned and checked for omitted text exactly like the main text.
+    roots, seen_notes = [body], set()
+    for el in body.iter():
+        if el.tag in NOTE_REFS:
+            table = notes[NOTE_REFS[el.tag]][0] or {}
+            found = table.get(el.get(_w("id")))
+            if found is not None and id(found) not in seen_notes:
+                seen_notes.add(id(found))
+                roots.append(found)
+    fallback = {id(el) for root_el in roots for fb in root_el.iter("{%s}Fallback" % MC) for el in fb.iter()}
     counts: dict[str, int] = {}
     fallback_counts: dict[str, int] = {}
-    for el in body.iter():
+    for el in (el for root_el in roots for el in root_el.iter()):
         tag = el.tag if isinstance(el.tag, str) else ""
         key = None
         if tag.startswith("{%s}" % W):
@@ -855,8 +1007,6 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
                 key = "tracked"
             elif local == "txbxContent":
                 key = "textbox"
-            elif local in ("footnoteReference", "endnoteReference"):
-                key = "notes"
             elif local == "sym":
                 key = "sym"
             elif local == "subDoc":
@@ -889,12 +1039,6 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
     if counts.get("textbox"):
         error("Unsupported content", f"contains {counts['textbox']} text box(es) or shape(s) with text; "
               "their text is not part of the checked reading order.")
-    if counts.get("notes"):
-        error("Native footnotes/endnotes", f"contains {counts['notes']} native Word footnote/endnote "
-              "reference(s) (inserted with References > Insert Footnote/Endnote). Their note text is "
-              "stored outside the main text and is not compared in this version, so the check stops. "
-              "Notes typed as ordinary paragraphs (for example a \"Notes\" section at the end of a "
-              "chapter) are compared normally.")
     if counts.get("sym"):
         error("Unsupported content", f"contains {counts['sym']} inserted symbol character(s) "
               "(Insert > Symbol) whose text cannot be extracted reliably.")
@@ -926,8 +1070,22 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
         note(f"contains {counts['field']} field(s) (e.g. cross-references, table of contents). "
              "The field result text last saved by Word is what gets compared.")
 
-    extractor = _DocxExtractor(name, _StyleInfo(styles))
+    extractor = _DocxExtractor(name, _StyleInfo(styles), notes)
     extractor.blocks(body, "")
+    if extractor.note_problems:
+        problems = list(dict.fromkeys(extractor.note_problems))
+        error("Native footnotes/endnotes", f"{'; '.join(problems[:3])}"
+              f"{f' (and {len(problems) - 3} more)' if len(problems) > 3 else ''}. The note text cannot be "
+              "read as Word would show it, so this file cannot pass. Save the file again from Word and "
+              "check that copy.")
+    footnotes, endnotes = extractor.note_counts["footnote"], extractor.note_counts["endnote"]
+    if footnotes or endnotes:
+        found = " and ".join(f"{n} {kind}{'s' if n != 1 else ''}" for n, kind in
+                             ((footnotes, "footnote"), (endnotes, "endnote")) if n)
+        note(f"contains {found}. Each note's text is compared right after the paragraph that refers to it "
+             "(shown as \"[footnote text]\" or \"[endnote text]\"), and its place in the paragraph is "
+             "shown as \"[footnote]\" or \"[endnote]\". Note numbers are not compared, because Word "
+             "numbers notes automatically.")
     if extractor.unrecognized:
         found = ", ".join(f"{name} {position}" + (f" ({count} times)" if count > 1 else "")
                           + (", contains text" if has_text else "")
@@ -957,8 +1115,9 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
 
     # Backstop: any <w:t> text the extractor did not use is reported.
     # Text-box text is already reported above, so it is excluded here.
-    in_textboxes = {id(t) for box in body.iter(_w("txbxContent")) for t in box.iter(_w("t"))}
-    missed = [t.text for t in body.iter(_w("t"))
+    in_textboxes = {id(t) for root_el in roots for box in root_el.iter(_w("txbxContent"))
+                    for t in box.iter(_w("t"))}
+    missed = [t.text for root_el in roots for t in root_el.iter(_w("t"))
               if id(t) not in extractor.consumed and id(t) not in in_textboxes and normalize(t.text or "")]
     if missed:
         unknown = sorted({name for name, _ in extractor.unrecognized})

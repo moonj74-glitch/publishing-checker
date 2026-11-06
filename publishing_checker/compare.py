@@ -14,6 +14,7 @@ from .work_budget import (bounded, charge, matcher, DetailLimit,
                           MAX_FEATURE_CHARS, MAX_TOKENS)
 
 from .findings import DIFFERENCE, ERROR, NOTE, Finding, Paragraph
+from . import notes
 
 EXCERPT = 160
 PAIR_THRESHOLD = 0.5      # similarity needed to show two paragraphs side by side as a change
@@ -44,6 +45,7 @@ def _show(fragment: str) -> str:
     also get their Unicode code points, so look-alikes (dash vs hyphen,
     curly vs straight quote, Cyrillic vs Latin letter) can be told apart.
     """
+    fragment = notes.display(fragment)
     if fragment == "":
         return "(nothing)"
     if fragment == " ":
@@ -372,7 +374,21 @@ class Comparer:
         def key(t: str) -> str:
             return "".join(ch for ch in t.casefold() if ch.isalnum())
         keys = {key(h): u for h, u in by_heading.items()}
+        plain = {notes.plain(h): u for h, u in by_heading.items()}
         for p in self.actual:
+            u = plain.get(notes.plain(p.text)) if notes.plain(p.text) != p.text else None
+            if u is not None and p.text != u.heading and p.text not in self.exp_counts:
+                self.near_miss.setdefault(u.number, p)
+                self.add(NOTE, "Heading with a note",
+                         f"Manuscript {p.location} is the heading of {u.label}, but its footnote or endnote "
+                         "references differ from the approved heading, so it was not accepted as that "
+                         "chapter's heading.",
+                         u, manuscript=f"{self.name}, {p.location}", expected=u.heading, actual=p.text,
+                         details=["A note on a chapter heading is compared only when each chapter file "
+                                  "starts with its heading (\"Each chapter file starts with its heading\" "
+                                  "in the manifest editor) and the approved file has the same note. Turn "
+                                  "that on, or remove the note from the heading."])
+                continue
             u = keys.get(key(p.text))
             if u is not None and p.text != u.heading and p.text not in self.exp_counts:
                 self.near_miss.setdefault(u.number, p)
