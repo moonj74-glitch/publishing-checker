@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 from publishing_checker.check import run_check  # noqa: E402
 from publishing_checker.report import render  # noqa: E402
-from tests.docx_builder import make_docx, para  # noqa: E402
+from tests.docx_builder import make_docx, make_docx_with_notes, note_ref, para  # noqa: E402
 
 CHAPTERS, PARAS, WORDS = 40, 30, 100     # 40 x 30 x 100 = 120,000 words of body text
 rnd = random.Random(1)
@@ -91,6 +91,54 @@ def edited_deleted_inserted(body, expect):
     return out
 
 
+NOTES_PER_CHAPTER = 10   # 400 footnotes in the whole book
+
+
+def with_note(text, number):
+    return f'<w:p><w:r><w:t xml:space="preserve">{text}</w:t></w:r>{note_ref(number)}</w:p>'
+
+
+def notes_scenarios(folder, book):
+    """The same book with footnotes: every 3rd paragraph of the first 30 has one."""
+    sub = os.path.join(folder, "notes")
+    os.makedirs(os.path.join(sub, "sources"))
+    notes_text, entries = [], []
+    for c, (heading, body) in enumerate(book):
+        texts = [paragraph()[:300] for _ in range(NOTES_PER_CHAPTER)]
+        notes_text.append(texts)
+        blocks = list(body)
+        for k in range(NOTES_PER_CHAPTER):
+            blocks[3 * k] = with_note(body[3 * k], k + 1)
+        make_docx_with_notes(os.path.join(sub, "sources", f"ch{c + 1:02}.docx"), blocks,
+                             footnotes={k + 1: [texts[k]] for k in range(NOTES_PER_CHAPTER)})
+        entries.append({"heading": heading, "source": f"sources/ch{c + 1:02}.docx"})
+    with open(os.path.join(sub, "manifest.json"), "w", encoding="utf-8") as fh:
+        json.dump({"manifest_version": 1, "sources_include_heading": False, "chapters": entries}, fh)
+
+    def manuscript_with_notes(name, change_note):
+        blocks, notes, number = [], {}, 0
+        for c, (heading, body) in enumerate(book):
+            blocks.append(para(heading, "Heading1"))
+            chapter = list(body)
+            for k in range(NOTES_PER_CHAPTER):
+                number += 1   # numbered through the whole book, as after joining chapters
+                chapter[3 * k] = with_note(body[3 * k], number)
+                notes[number] = [change_note(notes_text[c][k])]
+            blocks.extend(chapter)
+        path = os.path.join(sub, name)
+        make_docx_with_notes(path, blocks, footnotes=notes)
+        return path
+
+    total = len(book) * NOTES_PER_CHAPTER
+    return os.path.join(sub, "manifest.json"), [
+        (f"clean book with {total} footnotes", manuscript_with_notes("notes_clean.docx", lambda t: t),
+         {"Changed passage": 0, "Missing passage": 0, "Added passage": 0}),
+        (f"every one of the {total} footnotes edited",
+         manuscript_with_notes("notes_edited.docx", lambda t: t + " Revised."),
+         {"Changed passage": total, "Missing passage": 0, "Added passage": 0}),
+    ]
+
+
 def main():
     print(f"Environment: {platform.system()} {platform.release()}, Python {platform.python_version()}, "
           f"{os.cpu_count()} CPU(s)")
@@ -104,11 +152,14 @@ def main():
               f"(~{CHAPTERS * PARAS * WORDS:,} words), sources and manuscript as .docx; "
               "each chapter repeats one paragraph 3 times and has a near-identical variant.")
         ok_all = True
-        for label, change in scenarios:
-            path, expect = manuscript(folder, label.replace(" ", "_") + ".docx", book, change)
+        runs = [(label, os.path.join(folder, "manifest.json")) + manuscript(
+            folder, label.replace(" ", "_") + ".docx", book, change) for label, change in scenarios]
+        notes_manifest, notes_runs = notes_scenarios(folder, book)
+        runs += [(label, notes_manifest, path, expect) for label, path, expect in notes_runs]
+        for label, manifest_path, path, expect in runs:
             size = os.path.getsize(path)
             t0 = time.perf_counter()
-            result = run_check(os.path.join(folder, "manifest.json"), path)
+            result = run_check(manifest_path, path)
             t1 = time.perf_counter()
             report = render(result)
             t2 = time.perf_counter()
