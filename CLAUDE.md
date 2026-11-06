@@ -39,7 +39,8 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 
 | File | Role |
 |---|---|
-| `publishing_checker/readers.py` | Reads `.txt` and `.docx`. The DOCX reader is namespace-aware: every element of the main text is read, skipped with a reason (`METADATA_REASONS`), reported by the feature scan (`REPORTED_REASONS`: ERROR or NOT_CHECKED), or recorded as unrecognised (`_DocxExtractor.unrecognised`, which gives a named NOT_CHECKED). A `w:t` that was not consumed is the "Omitted text" ERROR. |
+| `publishing_checker/readers.py` | Reads `.txt` and `.docx`. The DOCX reader is namespace-aware: every element of the main text is read, skipped with a reason (`METADATA_REASONS`), reported by the feature scan (`REPORTED_REASONS`: ERROR or NOT_CHECKED), or recorded as unrecognised (`_DocxExtractor.unrecognised`, which gives a named NOT_CHECKED). A `w:t` that was not consumed is the "Omitted text" ERROR. Notes (`_load_notes`, `_DocxExtractor.note`): each referenced note is read with the same extractor right after its body paragraph; the feature scan and the omitted-text backstop cover the body plus every referenced note; note problems are the "Native footnotes/endnotes" ERROR. |
+| `publishing_checker/notes.py` | How native footnotes/endnotes appear in compared text (1.6.0): `reference()` marks a note's place, `prefix()` starts its text paragraphs, both wrapped in U+200B (which `normalize` removes from all input, so typed text cannot imitate a note); `display()` shows them as plain brackets (used by `safe_text` and `_show`); `plain()` recognises a heading that carries a note. |
 | `publishing_checker/normalize.py` | The documented text normalization (README section 5). |
 | `publishing_checker/manifest.py` | Manifest parsing and validation. |
 | `publishing_checker/findings.py` | Finding records and severities (ERROR, DIFFERENCE, NOTE). A NOTE of kind `NOT_CHECKED` ("Not checked", defined in `readers.py`) turns a PASS into PASS (LIMITED COVERAGE). |
@@ -58,7 +59,7 @@ To recognise a new harmless Word element, add it to `METADATA_REASONS` **with it
 the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KNOWN`,
 `GRID_KNOWN`). Never recognise by local name alone; compare full `{namespace}name` tags.
 
-## Status (2026-11-05)
+## Status (2026-11-06)
 
 | Version | Where | Notes |
 |---|---|---|
@@ -66,7 +67,8 @@ the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KN
 | 1.1.0 - 1.3.1 | PRs #2-#4, `main` `54f29f5` | Linux evidence only. |
 | 1.3.2 security revision | pushed directly to `main` (`c8eb674`..`c9727b6`, 2026-10-23) | Resource limits, package validation, hardened saving. README records Windows Python 3.14.7: 271 tests, 267 passed, 4 platform skips. |
 | 1.4.0 | PR #5 (commit `a1b9fe3`, ZIP SHA-256 `10e0995e...2e0c`) | Superseded candidate, never released. |
-| **1.5.0** | PR #5 from branch `claude/brave-wozniak-fl6puf` (ready for review, not merged) | 1.4.0 plus the rewritten example story, the welcome page, the book map, the side-by-side comparison card and a sharper icon. Release candidate, waiting for Windows verification. 2026-11-05: one window fix added (closing during a check left the progress bar's Tcl timer running; it printed "application has been destroyed"), so the candidate commit and its ZIP SHA-256 changed: rebuild the ZIP from the branch tip before Windows verification. |
+| 1.5.0 | PR #5 from branch `claude/brave-wozniak-fl6puf` (ready for review, not merged) | 1.4.0 plus the rewritten example story, the welcome page, the book map, the side-by-side comparison card and a sharper icon. Release candidate, waiting for Windows verification. 2026-11-05: one window fix added (closing during a check left the progress bar's Tcl timer running; it printed "application has been destroyed"), so the candidate commit and its ZIP SHA-256 changed: rebuild the ZIP from the branch tip before Windows verification. 2026-11-06: candidate `66260e4` (BCC notes removed from CLAUDE.md), ZIP SHA-256 `ddf87fcf...7b5ef8`; superseded by 1.6.0. |
+| **1.6.0** | PR #5, same branch (ready for review, not merged) | 1.5.0 plus native footnote/endnote comparison, a larger diagnostic work cap (`4485bc0`, separate commit), and the comparison card's handling of changed text ending in `]`. Release candidate, waiting for Windows verification; rebuild the ZIP from the branch tip. |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session
 type (HTTP 403), and publication must follow Windows verification of the exact candidate anyway.
@@ -95,6 +97,17 @@ pull request and the release notes (it cannot be written into the commit it is b
    results and findings are unchanged; only the quoted paragraph/line numbers moved. The window
    gained a welcome page, the book map (one coloured block per chapter, hover and click), a
    side-by-side comparison card for the selected difference, and an icon drawn at 16-64 px.
+6. **1.6.0: footnotes and endnotes (`3e0935f`).** Word files with native notes were an ERROR; now
+   each referenced note is compared: `[footnote]` marks its place in the paragraph and its text
+   follows as `[footnote text] ...` paragraphs. Note numbers are not compared. Typed imitations
+   never match (U+200B wrapping). Broken notes (missing text, bad part, duplicate number, separator
+   reference, double reference, note in a note) are ERROR; hidden/tracked/numbered/unrecognised
+   content inside notes gets the usual result. A heading may carry a note when sources include
+   their heading; otherwise "Heading with a note" explains it and the check cannot pass.
+7. **Work cap (`4485bc0`).** `MAX_WORK` 60 million -> 400 million estimated units: the estimate is
+   about 100x real work, and a note-heavy book with every note edited fell back to the whole-text
+   comparison (first difference only). Measured: 290 million units, 2.5 s, 13 MB. Deadline and
+   per-call caps unchanged. Separate commit so it can be reviewed or reverted on its own.
 
 ## Commands (repository folder)
 
@@ -113,6 +126,23 @@ then `uv python find 3.14`). Start the virtual display with `xvfb-run -a` in the
 test. Screenshots for visual review: `import -window root -crop WxH+X+Y out.png` (ImageMagick)
 inside the same `xvfb-run`; run such scratch scripts with `-B` so no `__pycache__` is left. On
 Windows: `py -3 -B -m unittest discover -s tests -t .` and `py -3 -B tools\gui_selftest.py`.
+
+## Evidence for 1.6.0 (Linux only)
+
+Measured 2026-11-06 on Linux 6.18 (shared cloud machine, 4 CPUs):
+
+- Full suite, 344 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0.3), 3.11.18,
+  3.12.3 (Tk 8.6.14), 3.13.18 and 3.14.6 (Tk 9.0.3). Skips: the 7 Windows-only tests, plus the
+  missing-Tkinter test where Tk exists. 29 tests are new: 28 in `tests/test_notes.py`, plus one
+  for the comparison card's highlight parser.
+- Real-window self-test: 13/13 on Tk 8.6.14 and Tk 9.0.3.
+- Examples unchanged: clean gives PASS (exit 0); problems give DIFFERENCES with 4 findings (exit 1).
+- Benchmark: all five scenarios CORRECT, including a clean 120,000-word book with 400 footnotes
+  (PASS, about 0.2 s) and every footnote edited (400 changed passages, about 0.2 s).
+- Before the work-cap commit, a 160,000-word book with 800 footnotes, every one edited, fell back
+  to the whole-text comparison; with it, all 800 were listed (2.5 s, 13 MB).
+- Not seen: footnotes made by real Microsoft Word (fixtures imitate Word's markup: separator
+  entries, `FootnoteReference` runs, `footnoteRef` marks). Checklist section 11c covers it.
 
 ## Evidence for 1.5.0 (Linux only)
 
@@ -150,8 +180,8 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (315 tests, 3-5 explained skips); the real-window self-test
-(13 items); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
+inside-the-ZIP message; the test suite (344 tests, 3-5 explained skips); the real-window self-test
+(13 items); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
 banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
 card, find, Copy report, text size, Help menu; save, cancel,
 both replace questions and refusal to overwrite an input; inputs changed after a check, during the
@@ -163,15 +193,14 @@ editor (add, order, headings, protected, problems, refusal over a chapter file, 
 question, save, edit, cancel). Then: merge, tag and release only with Jason's approval and the
 platform's permissions.
 
-## Later (not in 1.5.0)
+## Later (not in 1.6.0)
 
-- Compare native footnotes and endnotes (now an ERROR).
 - Other formats: `.doc`, `.rtf`, `.odt`, `.pdf`, `.epub`, Strict Open XML `.docx`.
 - EPUB fidelity checks.
 - Header and footer text comparison (now named as not checked).
 - Remembering recent files would need a settings file; not done, because the program writes
   nothing unasked. Drag-and-drop needs a non-standard Tk extension.
-- Anything the Windows verification of 1.5.0 finds (for example unrecognised elements in files
+- Anything the Windows verification of 1.6.0 finds (for example unrecognised elements in files
   saved by real Word).
 
 ## Working rules for AI sessions

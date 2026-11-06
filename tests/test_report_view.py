@@ -179,3 +179,12 @@ class ComparisonCard(BookTestCase):
         expected, actual = rv.excerpts(text, finding.line)
         self.assertIn(("noon", True), rv.segments(expected))
         self.assertIn(("dawn", True), rv.segments(actual))
+
+
+class SegmentsWithBrackets(BookTestCase):
+    def test_changed_fragment_ending_in_a_bracket(self):
+        from publishing_checker.report_view import segments
+        self.assertEqual(segments("late again.[[[footnote]]] now"),
+                         [("late again.", False), ("[footnote]", True), (" now", False)])
+        self.assertEqual(segments("a [[x]]] b"), [("a ", False), ("x]", True), (" b", False)])
+        self.assertEqual(segments("a [[x]] b"), [("a ", False), ("x", True), (" b", False)])

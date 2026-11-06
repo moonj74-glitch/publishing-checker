@@ -329,6 +329,10 @@ def segments(excerpt: str) -> list[tuple[str, bool]]:
     while rest:
         start = rest.find("[[")
         end = rest.find("]]", start + 2) if start >= 0 else -1
+        # A changed fragment may itself end in "]" (e.g. a note marker "[footnote]"):
+        # the closing mark is the last two of a run of "]".
+        while end >= 0 and rest.startswith("]", end + 2):
+            end += 1
         if start < 0 or end < 0:
             pieces.append((rest, False))
             break

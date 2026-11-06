@@ -7,6 +7,7 @@ reports:
 
 - missing chapters, chapters in the wrong order, and chapters that appear twice;
 - missing, added, changed, moved and duplicated paragraphs (with "expected" and "actual" excerpts);
+- changed, missing, added or moved Word footnotes and endnotes;
 - any change inside chapters you mark as **protected**;
 - inputs it cannot read completely (for example Word tracked changes), as an **ERROR**, never as a pass.
 
@@ -14,7 +15,7 @@ It never edits, renames or moves your files, and it writes only when you save a 
 manifest. It runs entirely on your computer: no internet, no AI service, no cost per check. It
 needs only Python (standard library, nothing extra to install).
 
-> The checker compares **main-body text only**. A PASS does not certify formatting, factual
+> The checker compares **main-body text and Word footnotes/endnotes**. A PASS does not certify formatting, factual
 > accuracy, that you listed the right source versions, or that the book is ready to publish.
 > Content it does not read (headers/footers, comments, pictures and text inside them) is named in
 > the report but not verified. See [What a PASS proves](#what-a-pass-proves-and-what-it-does-not).
@@ -216,6 +217,9 @@ choose which paragraphs to show side by side in the report, never to accept a di
    ignored. Hyperlinks are compared by their displayed text, and field results as last saved by
    Word. Content-control text is read as normal text. Table cells are read row by row, left to
    right, each cell paragraph as one paragraph; the table layout itself is not compared.
+7. **Native footnotes and endnotes** (version 1.6.0). Note numbers are not compared: Word numbers
+   notes automatically, and joining chapters into one book renumbers them. Everything else about a
+   note is compared (see "Footnotes and endnotes" below).
 
 Everything else counts: wording, spelling, capital letters, punctuation, quote styles (curly or
 straight), dashes and hyphens (apart from the Word non-breaking hyphen above), and paragraph breaks
@@ -230,7 +234,7 @@ has it the same number of times in the same places; an extra copy is reported as
 | **PASS** | The supported text matches: all headings, the chapter order and every non-empty paragraph, after the documented normalization. No content outside the checked text was detected in the files. | 0 |
 | **PASS (LIMITED COVERAGE)** | The supported text matches, **but** the files also contain content that was not checked (pictures/drawings/objects, headers or footers with typed text, comments, symbol fonts, or Word content the checker does not recognise). The report lists it under "Not covered by this PASS". | 0 |
 | **DIFFERENCES** | The check ran completely and found differences (listed with locations). | 1 |
-| **ERROR - CHECK INCOMPLETE** | Something could not be read or checked reliably (missing/unreadable file, bad manifest, unsupported Word feature such as native footnotes or a linked subdocument, ambiguous headings, an input that changed during the check, a report that could not be saved…). Never a pass. Any differences found are still listed. | 2 |
+| **ERROR - CHECK INCOMPLETE** | Something could not be read or checked reliably (missing/unreadable file, bad manifest, unsupported Word feature such as a linked subdocument or a footnote whose text is missing from the file, ambiguous headings, an input that changed during the check, a report that could not be saved…). Never a pass. Any differences found are still listed. | 2 |
 
 Locations: "paragraph N" counts non-blank paragraphs from the start of the file; `.txt` locations
 also give line numbers, and table text gives table/row/cell.
@@ -260,6 +264,12 @@ present and prepare checks, and decide nothing themselves.
 side-by-side comparison. The example is now a real short story ("The Lighthouse Keeper": Mara,
 Jonah, the harbor master Ellery Vance and her late grandfather Tobias); it has the same four
 planted problems, but its report quotes different paragraph and line numbers.
+*Changed in 1.6.0:* a Word file with **native footnotes or endnotes** is now compared instead of
+giving `RESULT: ERROR`: it can give `RESULT: PASS`, `RESULT: DIFFERENCES` or another result like
+any other file. A note whose text is missing or unreadable, and the other cases listed under
+"Footnotes and endnotes" below, still give `RESULT: ERROR`. Files without notes give the same
+results as before. Exit statuses and the four result lines are unchanged. Detailed findings are
+also kept for larger edits (see Security limits), and the report's scope line names notes.
 
 ### What a PASS proves, and what it does not
 
@@ -269,8 +279,8 @@ the check** (their SHA-256 fingerprints are listed in the report's INPUTS CHECKE
 1. The manifest was valid (version, settings, unique headings, one file per chapter).
 2. The **supported text** of every listed source file, the front matter file (if any) and the
    manuscript was extracted without any detected loss. That means correct encoding and none of:
-   tracked changes, hidden text, text boxes, native footnotes/endnotes, linked subdocuments,
-   equations, inserted symbols, automatic numbering, generated page/date text, unreadable styles,
+   tracked changes, hidden text, text boxes, footnotes/endnotes whose text cannot be read,
+   linked subdocuments, equations, inserted symbols, automatic numbering, generated page/date text, unreadable styles,
    or Word text stored where the reader does not look. Content outside the supported coverage
    (below), including any element the reader does not recognise, is **not read**. When it is
    detected, the result is PASS (LIMITED COVERAGE) and the content is listed by name.
@@ -295,11 +305,39 @@ A PASS does **not** establish:
 - factual accuracy, that field results are up to date (they are compared as last saved),
   spelling, grammar, citations, EPUB or print validity, or readiness for publication.
 
-**Notes and footnotes.** Native Word footnotes and endnotes (References > Insert Footnote/Endnote)
-store their text outside the main text; this version does not compare them, so a file that has
-any stops the check with an ERROR. Notes typed as **ordinary paragraphs** (for example a "Notes"
-section at the end of a chapter, or numbered note lines) are normal text and are compared like
-any other paragraph.
+### Footnotes and endnotes
+
+**Native Word notes** (References > Insert Footnote or Insert Endnote) are compared since version
+1.6.0. In the report:
+
+- the place of a note in its paragraph is shown as `[footnote]` (or `[endnote]`), for example
+  `The ferry was late again.[footnote]`;
+- the note's text is compared as paragraphs right after the paragraph that refers to it, shown as
+  `[footnote text] Harbour records, 1890.` (a second paragraph of the same note is
+  `[footnote text, continued] ...`), with locations such as "footnote to paragraph 12".
+
+So a changed, missing, added, moved or reordered note is a difference, and so is a footnote turned
+into an endnote. The note **numbers** are not compared, so a chapter whose notes are 1-10 on its
+own can be notes 31-40 in the assembled book. A note's text gets every check the main text gets
+(hidden text, tracked changes, automatic numbering, pictures, unrecognised content). The brackets
+are not ordinary text: typing `[footnote]` into a file never matches a real note.
+
+**ERROR (cannot pass)**: a note reference whose text is missing from the file, a notes part that is
+missing, stored outside the file, duplicated or malformed, two notes with the same number, a
+reference to a separator line, the same note referred to twice, or a note inside a note. Saving the
+file again from Word normally repairs these.
+
+**A note on a chapter heading** (for example "This chapter first appeared in ...") is compared when
+each chapter file starts with its heading (`"sources_include_heading": true`, or "Each chapter file
+starts with its heading" in the manifest editor): the manuscript heading must then carry the same
+note as the approved file. The heading is still recognised by its words. When headings come only
+from the manifest, a heading with a note cannot be matched; the report explains this ("Heading
+with a note") and the check does not pass.
+
+**Notes typed as ordinary paragraphs** (for example a "Notes" section at the end of a chapter, or
+numbered note lines) are normal text and are compared like any other paragraph. A chapter whose
+approved file has typed notes but whose manuscript has native notes (or the other way round) is
+reported as different, because the text differs.
 
 ## 7. Supported formats
 
@@ -307,9 +345,10 @@ any other paragraph.
   as errors: in Notepad use *Save As > Encoding: UTF-8*.
 - **`.docx`** (read directly from the file; Word is not needed and not used). Read: paragraphs,
   hyperlinks, content controls, field results, tabs/line breaks (as spaces), non-breaking hyphens
-  (as `-`). **Tables** are included in reading order, row by row and cell by cell, and a NOTE says so.
+  (as `-`), native **footnotes and endnotes** (section 6). **Tables** are included in reading order, row by row and cell by cell, and a NOTE says so.
 - **ERROR (cannot pass)** in a `.docx`: tracked changes (accept or reject them first), hidden text,
-  text boxes/shapes with text, native footnotes/endnotes, linked subdocuments (master documents),
+  text boxes/shapes with text, footnotes/endnotes whose text cannot be read (section 6), linked
+  subdocuments (master documents),
   content parts (for example pen ink),
   equations, Insert-Symbol characters, automatic list/heading numbering, embedded documents,
   automatic page/date text, and any other Word text stored where the reader does not look. Hidden
@@ -374,7 +413,9 @@ changed during or after a check, the qualified PASS wording, an audit of every r
 Word content the reader does not recognise (linked subdocuments, unknown and foreign-namespace
 elements at every position, including tables and content controls), the security limits (each
 one lowered to show it is enforced, and realistic long and illustrated books that must fit),
-the window's banner, navigator and colour marks, and the manifest editor's logic.
+the window's banner, navigator and colour marks, the manifest editor's logic, and native
+footnotes and endnotes (renumbered, changed, missing, moved, reordered, typed imitations, broken
+notes parts, notes on headings, and every safety check inside note text).
 `python tools/make_example.py` regenerates the example `.docx` files.
 
 **Real-window test.** `py -3 -B tools\gui_selftest.py` (Windows) or `python3 -B tools/gui_selftest.py`
@@ -400,7 +441,9 @@ back took the same time. A 250,000-word Word manuscript with ordinary direct for
 556,000 XML elements) passed in about 3 s using about 300 MB of memory (version 1.4.0). A
 300,000-word book with about ten edits in every paragraph took about 12 s (version 1.3.0; the
 window stays responsive meanwhile). Version 1.5.0 changes only the window and the example, not
-the check. Times on other computers will differ.
+the check. Version 1.6.0 adds two scenarios with 400 footnotes (10 per chapter): the clean book
+checked in about 0.2 s, and with every footnote edited all 400 changes were listed in about 0.2 s.
+Times on other computers will differ.
 
 ### Verified on Windows
 
@@ -418,11 +461,11 @@ The expanded 110-test suite was also verified on Windows: 108 passed and the sam
 were skipped.
 
 These Windows results are for version 1.0.0. The automated tests of the 1.3.2 security revision
-were also run on Windows (see Security limits below). Versions 1.1.0 to 1.5.0 have **not yet been
+were also run on Windows (see Security limits below). Versions 1.1.0 to 1.6.0 have **not yet been
 verified on Windows by hand**: the launchers, the real window with its background check, the
 manifest editor, the native file dialogs, and Windows paths.
 
-For version 1.5.0 the real window was tested on **Linux** with `tools/gui_selftest.py` on a virtual
+For versions 1.5.0 and 1.6.0 the real window was tested on **Linux** with `tools/gui_selftest.py` on a virtual
 display, with both Tk generations: Python 3.12.3 with Tk 8.6.14, and Python 3.14.6 with Tk 9.0.3
 (the Tk generation of current Windows Python installers). All 13 items passed on both, and the
 longest pause of the window during a 3-second check was about 25 ms. This is evidence for the
@@ -446,8 +489,9 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
 
 ## 10. Limitations
 
-- Main-body **text integrity only**: not formatting (bold, italics, styles, fonts, all-caps display),
-  layout, page breaks, images, headers/footers, footnotes, comments, citations or EPUB validity.
+- **Text integrity only** (main text and Word footnotes/endnotes): not formatting (bold, italics,
+  styles, fonts, all-caps display), layout, page breaks, images, headers/footers, note numbering or
+  numbering style, comments, citations or EPUB validity.
 - Text that is present but not visible for formatting reasons (white or tiny text) is compared as
   normal text and not flagged.
 - Paragraph structure matters: a heading must be its own paragraph, and in `.txt` files the heading
@@ -459,7 +503,8 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
 - Field results (cross-references, tables of contents) are compared as last saved by Word.
 - The check trusts the manifest: it cannot tell whether the listed files are the right versions.
 - Content that is not read (headers/footers, comments, pictures and text inside them) is named in
-  the report but not compared; footnotes/endnotes stop the check with an ERROR.
+  the report but not compared. Word footnotes and endnotes are compared (section 6); a footnote
+  that is typed in one file and inserted with References in the other is reported as different.
 - Very short paragraphs that were heavily rewritten may be shown as one missing and one added
   paragraph instead of as a change. They are still reported as differences.
 - Which approved paragraph is shown next to which manuscript paragraph is chosen by an alignment
@@ -529,6 +574,15 @@ analysis. When that budget is reached, partial diagnostics are discarded and the
 complete ordered text is compared exactly. Differences still give DIFFERENCES;
 identical text can pass. The report identifies the omitted chapter diagnostics.
 The deadline is checked between bounded operations, not a hard process timeout.
+*Changed in 1.6.0:* the total work estimate may reach 400 million units (was 60
+million). The estimate is about 100 times the real work; a 160,000-word book with
+800 footnotes, every one edited, needed 290 million units, 2.5 s and 13 MB, and
+used to fall back to the whole-text comparison (first difference only). The
+deadline and the per-comparison bounds are unchanged.
+
+Footnote and endnote parts are found only through the document's own
+relationships and use the same XML budgets. Only notes that the main text refers
+to are read, as Word shows only those.
 
 Report saving requires a private destination directory and uses pinned directory
 handles and relative file operations on Windows and supported Linux filesystems. Replacing an existing
