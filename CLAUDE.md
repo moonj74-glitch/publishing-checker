@@ -163,28 +163,6 @@ editor (add, order, headings, protected, problems, refusal over a chapter file, 
 question, save, edit, cancel). Then: merge, tag and release only with Jason's approval and the
 platform's permissions.
 
-## BCC (the program that calls this checker)
-
-Located 2026-11-05: `moonj74-glitch/book-command-center` (`bookcc/logic.py`, `run_check`). It runs
-`python -m publishing_checker <manifest> <manuscript> --save-report <file>` with this repository as
-the working folder. Version 0.4.2 (and its repair PR #1) certified on exit status 0 alone, so
-PASS (LIMITED COVERAGE) was shown as "certified". On 2026-11-05 four parallel sessions each pushed a
-one-commit 0.4.3 fix on top of PR #1 (`claude/checker-coverage-and-seed` 3a9a716,
-`fix/checker-coverage-0.4.3` c7b27c2, `fix/checker-coverage-and-clean-start` 320d423,
-`fix/checker-coverage-and-seed` eee8dbc); one must be chosen. They read the saved report's last
-line, certify only `RESULT: PASS` with complete inputs, treat a missing or contradictory last line
-as an error, and re-read earlier certified checks.
-
-Callers must save the report into a folder only the current account can change: since the 1.3.2
-security revision the checker otherwise exits 2 with "REPORT NOT SAVED: ..." on stderr while its
-stdout report still ends with the comparison's own `RESULT:` line. BCC created its reports folder
-with default permissions (group-writable under some umasks) and then showed "check incomplete"
-with a link to a report that was never written; `claude/vg-bcc-report-not-saved` (on 3a9a716)
-makes the folder private and names the reason, with a test against this repository. Verified end to end
-against this repository's 1.5.0 candidate and main 1.3.2: full PASS (certified), a typed footer
-(exit 0, `RESULT: PASS (LIMITED COVERAGE)`, not certified) and a changed paragraph (exit 1,
-DIFFERENCES). The unfixed BCC certified the footer case. Nothing in this repository changed for it.
-
 ## Later (not in 1.5.0)
 
 - Compare native footnotes and endnotes (now an ERROR).
