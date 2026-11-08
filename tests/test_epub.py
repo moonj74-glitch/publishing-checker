@@ -211,3 +211,78 @@ class EpubAsAnyInput(BookTestCase):
         path = self.path("b.epub")
         book_epub(path, CHAPTERS)
         self.assertEqual([p.text for p in read_document(path, "b").paragraphs], book_lines())
+
+
+class RealToolMarkup(BookTestCase):
+    """Patterns seen in EPUBs from common tools (EPUB 2, Calibre-style markup)."""
+
+    def epub2(self, path, chapter_html):
+        docs = []
+        for n, html in enumerate(chapter_html, start=1):
+            docs.append((f"text/part{n:04}.html", (
+                '<?xml version=\'1.0\' encoding=\'utf-8\'?>\n'
+                '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">\n'
+                '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Unknown</title>'
+                '<link href="../stylesheet.css" rel="stylesheet" type="text/css"/></head>'
+                f'<body class="calibre"><div class="calibre1">{html}</div></body></html>')))
+        items = "".join(f'<item id="p{n}" href="{name}" media-type="application/xhtml+xml"/>'
+                        for n, (name, _) in enumerate(docs))
+        refs = "".join(f'<itemref idref="p{n}"/>' for n in range(len(docs)))
+        opf = ('<?xml version="1.0" encoding="utf-8"?>\n'
+               '<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="uuid_id">'
+               '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Test</dc:title></metadata>'
+               f'<manifest>{items}<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'
+               '<item id="css" href="stylesheet.css" media-type="text/css"/></manifest>'
+               f'<spine toc="ncx">{refs}</spine><guide/></package>')
+        make_epub(path, docs, opf=opf, extra={"OEBPS/toc.ncx": "<ncx/>",
+                                             "OEBPS/stylesheet.css": ".calibre { display: block }"})
+
+    def test_calibre_style_epub2_passes(self):
+        manifest = self.make_book()
+        html = []
+        for heading, body in CHAPTERS:
+            parts = [f'<H2 class="calibre3" id="calibre_toc_1"><a id="p1"></a>{heading}</H2>']
+            for text in body:
+                text = (text.replace("“", "&#8220;").replace("”", "&ldquo;".replace("l", "r"))
+                        .replace(" a ", " a&nbsp;"))
+                parts.append(f'<p class="calibre2"><span class="calibre4">{text}</span></p>')
+            parts.append('<p class="calibre5"><br class="calibre6"></br></p>')
+            html.append("".join(parts))
+        path = self.path("calibre.epub")
+        self.epub2(path, html)
+        self.assertPass(run_check(manifest, path))
+
+    def test_drop_cap_and_page_markers_keep_words_whole(self):
+        chapters = [(CHAPTERS[0][0], ["Anna opened the shutters and looked at the grey water."])] + CHAPTERS[1:]
+        manifest = self.make_book(chapters)
+        first = ('<h2>Chapter 1: Morning</h2><p><span class="dropcap">A</span>nna opened the '
+                 '<span epub:type="pagebreak" id="page7" title="7"/>shutters and looked at the grey water.</p>')
+        rest = ["<h2>" + h + "</h2>" + paras(b) for h, b in CHAPTERS[1:]]
+        path = self.path("dropcap.epub")
+        self.epub2(path, [first] + rest)
+        self.assertPass(run_check(manifest, path))
+
+
+class ContentsPage(BookTestCase):
+    def nav(self):
+        items = "".join(f'<li><a href="c{n}.xhtml">{h}</a></li>' for n, (h, _) in enumerate(CHAPTERS, 1))
+        return ("nav.xhtml", xhtml(f'<nav epub:type="toc"><h1>Contents</h1><ol>{items}</ol></nav>'))
+
+    def test_contents_page_in_the_reading_order_is_explained(self):
+        manifest = self.make_book()
+        path = self.path("toc.epub")
+        make_epub(path, [self.nav()] + chapter_docs())
+        result = run_check(manifest, path)
+        self.assertDifferences(result, "Repeated chapter heading")
+        self.assertTrue(any("contents page in its reading order (nav.xhtml)" in f.message
+                            for f in result.findings if f.severity == NOTE))
+
+    def test_contents_page_as_approved_front_matter_passes(self):
+        lines = ["Contents"] + [h for h, _ in CHAPTERS]
+        self.write_paragraphs("sources/front.txt", lines)
+        manifest = self.make_book(extra={"front_matter_source": "sources/front.txt"})
+        path = self.path("toc.epub")
+        make_epub(path, [self.nav()] + chapter_docs())
+        result = run_check(manifest, path)
+        self.assertEqual(result.status, "PASS (LIMITED COVERAGE)", [f.message for f in result.findings])
+        self.assertEqual([f.kind for f in result.findings if f.kind == NOT_CHECKED], [NOT_CHECKED])

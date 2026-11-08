@@ -173,6 +173,10 @@ class _Document(HTMLParser):
             self.counts["table"] = self.counts.get("table", 0) + 1
         if NOTE_TYPES.search(kind):
             self.counts["noteref"] = self.counts.get("noteref", 0) + 1
+        if re.search(r"(^|\s)(toc|doc-toc)(\s|$)", kind) and not inside:
+            self.counts.setdefault("toc", [])
+            if self.label not in self.counts["toc"]:
+                self.counts["toc"].append(self.label)
         if inside:
             pass   # the parts of a drawing or equation are reported with it
         elif tag in ("epub:switch", "epub:case", "epub:default", "noscript"):
@@ -295,6 +299,10 @@ def read_epub(data: bytes, name: str, result) -> None:
              "text a reader sees in place (for example the note number, and the note text where the book "
              "puts it). Word footnotes in the approved files are compared differently (as [footnote]), "
              "so a book with notes is reported as different.")
+    if counts.get("toc"):
+        note("Document note", f"has a contents page in its reading order ({', '.join(counts['toc'])}), "
+             "which repeats the chapter headings. Unless the approved text includes it (for example as "
+             "the front matter file), each heading is reported as repeated and the page as added text.")
     if counts.get("table"):
         note("Document note", f"contains {counts['table']} table(s). Table text is included in reading "
              "order: row by row, cell by cell, each cell as a paragraph.")
