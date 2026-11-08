@@ -31,6 +31,8 @@ from tkinter import filedialog, messagebox  # noqa: E402
 from tkinter.scrolledtext import ScrolledText  # noqa: E402
 
 from publishing_checker import __version__, check, gui  # noqa: E402
+from tests.docx_builder import make_docx_with_notes, note_ref  # noqa: E402
+from tests.epub_builder import book_epub  # noqa: E402
 
 CHAPTERS = [("Chapter 1: Morning", ["Anna opened the shutters.", "The ferry was late again."]),
             ("Chapter 2: Été", ["« Bonjour », dit-il — à midi.", "She did not answer."])]
@@ -520,6 +522,52 @@ def t_welcome_and_map(manifest, book, dialogs):
         win.close()
 
 
+@item("EPUB manuscript and a Word file with a footnote")
+def t_epub_and_footnote(manifest, book, dialogs):
+    folder = os.path.dirname(manifest)
+    epub_path = os.path.join(folder, "Le livre – été.epub")
+    book_epub(epub_path, CHAPTERS)
+    root, win = new_window()
+    try:
+        win.manifest_var.set(manifest)
+        win.manuscript_var.set(epub_path)
+        run_and_wait(root, win)
+        assert report_text(win).rstrip().endswith("RESULT: PASS"), report_text(win)[-200:]
+        assert win.map_visible and [e.status for e in win.map_entries] == ["ok"] * len(CHAPTERS), \
+            [e.status for e in win.map_entries]
+        # The same book as Word, with a changed footnote: the comparison card shows the note text.
+        notes_manifest = os.path.join(folder, "notes.json")
+        source = os.path.join(folder, "note source.docx")
+        heading, body = CHAPTERS[0]
+        ref = f'<w:p><w:r><w:t>{body[0]}</w:t></w:r>{note_ref(1)}</w:p>'
+        make_docx_with_notes(source, [heading, ref] + body[1:], footnotes={1: ["Harbour records, 1890."]})
+        write(notes_manifest, '{"manifest_version": 1, "sources_include_heading": true, "chapters": '
+              '[{"heading": "%s", "source": "note source.docx"}]}' % heading)
+        changed = os.path.join(folder, "note book.docx")
+        make_docx_with_notes(changed, [heading, ref.replace('w:id="1"', 'w:id="4"')] + body[1:],
+                             footnotes={4: ["Harbour records, 1891."]})
+        win.manifest_var.set(notes_manifest)
+        win.manuscript_var.set(changed)
+        run_and_wait(root, win)
+        text = report_text(win)
+        assert text.rstrip().endswith("RESULT: DIFFERENCES"), text[-200:]
+        assert "\\u200B" not in text and "\u200b" not in text, "invisible note mark shown"
+        items = [i for g in win.nav.get_children("") for i in win.nav.get_children(g)]
+        target = [i for i in items if "D1" in win.nav.item(i, "text")][0]
+        win.nav.selection_set(target)
+        root.update()
+        assert win.compare_visible, "comparison card not shown"
+        shown = [win.compare_texts[k].get("1.0", "end-1c") for k in ("expected", "actual")]
+        assert "[footnote text] Harbour records, 1890." in shown[0], shown
+        assert "[footnote text] Harbour records, 1891." in shown[1], shown
+        card = win.compare_texts["actual"]
+        ranges = card.tag_ranges("changed")
+        assert [card.get(a, b) for a, b in zip(ranges[0::2], ranges[1::2])] == ["1891"], "highlight"
+        return "EPUB passed; footnote change shown as [footnote text] in the card"
+    finally:
+        win.close()
+
+
 def main():
     print(f"Publishing Checker {__version__} - real window self-test")
     print(f"System: {platform.system()} {platform.release()} ({platform.version()}), "
@@ -535,7 +583,7 @@ def main():
         for test in (t_window, t_invalid_then_valid, t_responsive, t_copy, t_save,
                      t_changed_after, t_changed_during, t_paths_changed, t_close,
                      t_marks_and_navigator, t_find_copy_zoom, t_manifest_editor,
-                     t_welcome_and_map):
+                     t_welcome_and_map, t_epub_and_footnote):
             test(manifest, book, dialogs)
     finally:
         dialogs.restore()

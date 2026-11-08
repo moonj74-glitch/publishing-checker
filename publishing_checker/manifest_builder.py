@@ -78,7 +78,7 @@ def problems(draft: Draft, manifest_path: str | None) -> list[str]:
     for what, path in entries:
         ext = os.path.splitext(path)[1].lower()
         if ext not in SUPPORTED_EXTENSIONS:
-            found.append(f"The {what} file must be .docx or .txt: {os.path.basename(path)}")
+            found.append(f"The {what} file must be .docx, .txt or .epub: {os.path.basename(path)}")
         elif not os.path.isfile(path):
             found.append(f"The {what} file no longer exists: {path}")
         key = os.path.normcase(os.path.abspath(path))

@@ -85,7 +85,8 @@ GUIDE = """How to check a book
     Click "New manifest..." to make one without typing any code, or
     "Browse..." to choose an existing manifest.json.
 
-2.  Assembled manuscript: the whole book as one .docx or .txt file.
+2.  Assembled manuscript: the whole book as one .docx, .txt or .epub file
+    (an EPUB is checked as the finished e-book readers get).
 
 3.  Click "Run check" (or press F5). Your files are only read, never changed.
 
@@ -501,7 +502,8 @@ class CheckerWindow:
 
     def pick_manuscript(self) -> None:
         path = self.filedialog.askopenfilename(title="Choose the assembled manuscript",
-                                               filetypes=[("Word or text", "*.docx *.txt"), ("All files", "*.*")])
+                                               filetypes=[("Word, text or EPUB", "*.docx *.txt *.epub"),
+                                                          ("All files", "*.*")])
         if path:
             self.manuscript_var.set(path)
 
@@ -789,7 +791,7 @@ class CheckerWindow:
         button("New manifest...", lambda: self.open_manifest_editor(False))
         box.insert("end", "\n")
         box.insert("end", "2  ", "welcome-number")
-        box.insert("end", "Choose the assembled manuscript: the whole book as one .docx or .txt file.\n",
+        box.insert("end", "Choose the assembled manuscript: the whole book as one .docx, .txt or .epub file.\n",
                    "welcome-step")
         box.insert("end", "3  ", "welcome-number")
         box.insert("end", "Click Run check (or press F5) and read the result in the coloured banner.\n",
