@@ -104,6 +104,11 @@ GUIDE = """How to check a book
 6.  "Save report..." keeps a copy as a .txt file. "Copy report" puts the
     whole report on the clipboard (to paste into an e-mail, for example).
 
+7.  Word footnotes and endnotes are checked too: [footnote] shows where a
+    note is, and [footnote text] its words. In an e-book (EPUB), the cover,
+    copyright, contents and other pages count as text: include them in the
+    approved text (the front matter file), or they are listed as added.
+
 Keyboard: F5 run check, Ctrl+F find in the report, F3 next match,
 Ctrl+S save report, Ctrl+plus / Ctrl+minus text size.
 
@@ -895,14 +900,26 @@ class CheckerWindow:
         win = tk.Toplevel(self.root)
         win.title("How to check a book")
         win.transient(self.root)
-        text = tk.Text(win, wrap="word", width=78, height=34, padx=12, pady=10, relief="flat",
-                       font=(self.ui_font, 10))
+        lines = GUIDE.count("\n") + 2
+        height = max(12, min(lines, int(self.root.winfo_screenheight() * 0.7 / 18)))   # fits small screens
+        ttk.Button(win, text="Close", command=win.destroy).pack(side="bottom", pady=8)
+        bar = ttk.Scrollbar(win, orient="vertical")
+        text = tk.Text(win, wrap="word", width=78, height=height, padx=12, pady=10, relief="flat",
+                       font=(self.ui_font, 10), yscrollcommand=bar.set)
+        bar.configure(command=text.yview)
         text.insert("1.0", GUIDE)
         text.tag_add("heading", "1.0", "1.end")
         text.tag_configure("heading", font=(self.ui_font, 13, "bold"), foreground="#1f3a5f")
+        # The result table in step 4 is aligned with spaces: show it in a fixed-width font.
+        for number, line in enumerate(GUIDE.split("\n"), start=1):
+            if line.startswith("      ") and "  " in line.strip():
+                text.tag_add("table", f"{number}.0", f"{number}.end")
+            elif line.startswith(" " * 20):
+                text.tag_add("table", f"{number}.0", f"{number}.end")
+        text.tag_configure("table", font="TkFixedFont")
         text.configure(state="disabled")
+        bar.pack(side="right", fill="y")
         text.pack(fill="both", expand=True)
-        ttk.Button(win, text="Close", command=win.destroy).pack(pady=8)
         win.bind("<Escape>", lambda _e: win.destroy())
 
     def show_about(self) -> None:
