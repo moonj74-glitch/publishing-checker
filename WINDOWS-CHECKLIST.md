@@ -82,7 +82,7 @@ Enter. A Command Prompt opens in the program folder. Run:
 py -3 -B -m unittest discover -s tests -t .
 ```
 
-**2.2** Expected after about 10-30 seconds: `Ran 365 tests`, then `OK (skipped=N)` with N between
+**2.2** Expected after about 10-30 seconds: `Ran 369 tests`, then `OK (skipped=N)` with N between
 3 and 5 (usually 4). Copy the last 5 lines into the log. The expected skips on Windows are:
 
 - the test for a **missing** Tkinter (Tkinter is installed, so it does not apply);

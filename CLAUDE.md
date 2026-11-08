@@ -70,7 +70,7 @@ the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KN
 | 1.4.0 | PR #5 (commit `a1b9fe3`, ZIP SHA-256 `10e0995e...2e0c`) | Superseded candidate, never released. |
 | 1.5.0 | PR #5 from branch `claude/brave-wozniak-fl6puf` (ready for review, not merged) | 1.4.0 plus the rewritten example story, the welcome page, the book map, the side-by-side comparison card and a sharper icon. Release candidate, waiting for Windows verification. 2026-11-05: one window fix added (closing during a check left the progress bar's Tcl timer running; it printed "application has been destroyed"), so the candidate commit and its ZIP SHA-256 changed: rebuild the ZIP from the branch tip before Windows verification. 2026-11-06: candidate `66260e4` (BCC notes removed from CLAUDE.md), ZIP SHA-256 `ddf87fcf...7b5ef8`; superseded by 1.6.0. |
 | 1.6.0 | PR #5, same branch (`9b46c29`, ZIP SHA-256 `99c55d87...295a`) | 1.5.0 plus native footnote/endnote comparison, a larger diagnostic work cap (`4485bc0`, separate commit), and the comparison card's handling of changed text ending in `]`. Superseded by 1.7.0. |
-| **1.7.0** | PR #5, same branch (ready for review, not merged) | 1.6.0 plus EPUB checking (`7325158`): the finished e-book checked against the approved chapters, an EPUB edition in the example, a 14th self-test item. Release candidate, waiting for Windows verification; rebuild the ZIP from the branch tip. |
+| **1.7.0** | PR #5, same branch (ready for review, not merged) | 1.6.0 plus EPUB checking (`7325158`): the finished e-book checked against the approved chapters, an EPUB edition in the example, a 14th self-test item; a note explaining a contents page in an EPUB's reading order (`2f1b84c`); the window guide's footnote/e-book tips, scrollbar and aligned table (`8ddf5f2`). Release candidate, waiting for Windows verification; rebuild the ZIP from the branch tip. |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session
 type (HTTP 403), and publication must follow Windows verification of the exact candidate anyway.
@@ -140,9 +140,10 @@ Windows: `py -3 -B -m unittest discover -s tests -t .` and `py -3 -B tools\gui_s
 
 Measured 2026-11-08 on Linux 6.18 (shared cloud machine, 4 CPUs):
 
-- Full suite, 365 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0.3), 3.11.18,
-  3.12.3 (Tk 8.6.14), 3.13.18 and 3.14.6 (Tk 9.0.3); the usual 7-8 skips. 21 tests are new (20 in
-  `tests/test_epub.py`, one for the example EPUB). Disabling the hidden-text, DRM, style-sheet
+- Full suite, 369 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0.3), 3.11.18,
+  3.12.3 (Tk 8.6.14), 3.13.18 and 3.14.6 (Tk 9.0.3); the usual 7-8 skips. 25 tests are new (24 in
+  `tests/test_epub.py`, including EPUB 2 markup from common tools and a contents page in the
+  reading order, and one for the example EPUB). Disabling the hidden-text, DRM, style-sheet
   and spine checks one at a time makes their tests fail.
 - Real-window self-test: 14/14 on Tk 8.6.14 and Tk 9.0.3 (the new item checks an EPUB through the
   window and a changed Word footnote in the comparison card).
@@ -205,7 +206,7 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (365 tests, 3-5 explained skips); the real-window self-test
+inside-the-ZIP message; the test suite (369 tests, 3-5 explained skips); the real-window self-test
 (14 items); the example EPUB (checklist 4b.7); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
 banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
 card, find, Copy report, text size, Help menu; save, cancel,
