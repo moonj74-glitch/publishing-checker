@@ -41,6 +41,7 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 |---|---|
 | `publishing_checker/readers.py` | Reads `.txt` and `.docx`. The DOCX reader is namespace-aware: every element of the main text is read, skipped with a reason (`METADATA_REASONS`), reported by the feature scan (`REPORTED_REASONS`: ERROR or NOT_CHECKED), or recorded as unrecognised (`_DocxExtractor.unrecognised`, which gives a named NOT_CHECKED). A `w:t` that was not consumed is the "Omitted text" ERROR. Notes (`_load_notes`, `_DocxExtractor.note`): each referenced note is read with the same extractor right after its body paragraph; the feature scan and the omitted-text backstop cover the body plus every referenced note; note problems are the "Native footnotes/endnotes" ERROR. |
 | `publishing_checker/notes.py` | How native footnotes/endnotes appear in compared text (1.6.0): `reference()` marks a note's place, `prefix()` starts its text paragraphs, both wrapped in U+200B (which `normalize` removes from all input, so typed text cannot imitate a note); `display()` shows them as plain brackets (used by `safe_text` and `_show`); `plain()` recognises a heading that carries a note. |
+| `publishing_checker/epub.py` | EPUB reader (1.7.0): mimetype, DRM (`encryption.xml`, font obfuscation allowed), container, package, spine of the default rendition; each XHTML document tokenized by `html.parser` (no DTD/entities) into paragraphs (`BLOCK` ends one, `INLINE` is read, `SKIP` is not text), charged to the shared `XMLBudget`. ERROR: invalid package, DRM, bad spine, encoding, MathML, hidden text (attribute or inline style). NOT_CHECKED: media/SVG, risky CSS (`CSS_RISK`), lists, `q`, ruby, unknown elements, `linear="no"` documents, extra renditions. |
 | `publishing_checker/normalize.py` | The documented text normalization (README section 5). |
 | `publishing_checker/manifest.py` | Manifest parsing and validation. |
 | `publishing_checker/findings.py` | Finding records and severities (ERROR, DIFFERENCE, NOTE). A NOTE of kind `NOT_CHECKED` ("Not checked", defined in `readers.py`) turns a PASS into PASS (LIMITED COVERAGE). |
@@ -53,13 +54,13 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 | `publishing_checker/gui.py` | The window: worker thread + queue polled with `root.after`; timers cancelled on close; 2-second input watcher; saving re-checks SHA-256. Welcome page, banner, book map, navigator, colour marks, side-by-side comparison card, find, Copy report, text size, menu, shortcuts, DPI awareness on Windows, an icon drawn at 16-64 px. Test hooks: the first three `StringVar`s are manifest, manuscript, status; buttons "Run check" and "Save report..." get their commands through `configure`; exactly one `insert` per `show`. |
 | `publishing_checker/report_view.py` | Pure functions: navigator outline, colour marks, banner text, book-map layout (`book_map_layout`, `block_at`) and comparison excerpts (`excerpts`, `segments`) from a result/report; `tk_index` converts columns for Tk 8.6 (characters above U+FFFF count twice) and Tk 9. |
 | `publishing_checker/manifest_builder.py`, `manifest_editor.py` | Manifest editor logic (draft, validation in plain words, relative paths, heading suggestions) and its window. |
-| `tools/gui_selftest.py` | Drives the real window (13 items). `tools/benchmark.py` times and verifies. `tools/make_example.py` writes the whole example (the story text lives there) and derives the problem manuscript's four planted problems in code. |
+| `tools/gui_selftest.py` | Drives the real window (14 items). `tools/benchmark.py` times and verifies. `tools/make_example.py` writes the whole example (the story text lives there) and derives the problem manuscript's four planted problems in code. |
 
 To recognise a new harmless Word element, add it to `METADATA_REASONS` **with its reason** and to
 the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KNOWN`,
 `GRID_KNOWN`). Never recognise by local name alone; compare full `{namespace}name` tags.
 
-## Status (2026-11-06)
+## Status (2026-11-08)
 
 | Version | Where | Notes |
 |---|---|---|
@@ -68,7 +69,8 @@ the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KN
 | 1.3.2 security revision | pushed directly to `main` (`c8eb674`..`c9727b6`, 2026-10-23) | Resource limits, package validation, hardened saving. README records Windows Python 3.14.7: 271 tests, 267 passed, 4 platform skips. |
 | 1.4.0 | PR #5 (commit `a1b9fe3`, ZIP SHA-256 `10e0995e...2e0c`) | Superseded candidate, never released. |
 | 1.5.0 | PR #5 from branch `claude/brave-wozniak-fl6puf` (ready for review, not merged) | 1.4.0 plus the rewritten example story, the welcome page, the book map, the side-by-side comparison card and a sharper icon. Release candidate, waiting for Windows verification. 2026-11-05: one window fix added (closing during a check left the progress bar's Tcl timer running; it printed "application has been destroyed"), so the candidate commit and its ZIP SHA-256 changed: rebuild the ZIP from the branch tip before Windows verification. 2026-11-06: candidate `66260e4` (BCC notes removed from CLAUDE.md), ZIP SHA-256 `ddf87fcf...7b5ef8`; superseded by 1.6.0. |
-| **1.6.0** | PR #5, same branch (ready for review, not merged) | 1.5.0 plus native footnote/endnote comparison, a larger diagnostic work cap (`4485bc0`, separate commit), and the comparison card's handling of changed text ending in `]`. Release candidate, waiting for Windows verification; rebuild the ZIP from the branch tip. |
+| 1.6.0 | PR #5, same branch (`9b46c29`, ZIP SHA-256 `99c55d87...295a`) | 1.5.0 plus native footnote/endnote comparison, a larger diagnostic work cap (`4485bc0`, separate commit), and the comparison card's handling of changed text ending in `]`. Superseded by 1.7.0. |
+| **1.7.0** | PR #5, same branch (ready for review, not merged) | 1.6.0 plus EPUB checking (`7325158`): the finished e-book checked against the approved chapters, an EPUB edition in the example, a 14th self-test item. Release candidate, waiting for Windows verification; rebuild the ZIP from the branch tip. |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session
 type (HTTP 403), and publication must follow Windows verification of the exact candidate anyway.
@@ -109,6 +111,12 @@ pull request and the release notes (it cannot be written into the commit it is b
    comparison (first difference only). Measured: 290 million units, 2.5 s, 13 MB. Deadline and
    per-call caps unchanged. Separate commit so it can be reviewed or reverted on its own.
 
+8. **1.7.0: EPUB (`7325158`).** Any input, usually the assembled manuscript, can be an `.epub`
+   (see `epub.py` in the code map and README section 7). Everything in the spine counts, so cover,
+   copyright, contents and back-matter pages must be in the approved text or are reported as
+   added. EPUB notes are ordinary text, so a book whose Word sources use native notes differs from
+   its EPUB (a note explains this). `example/assembled_clean.epub` passes.
+
 ## Commands (repository folder)
 
 ```
@@ -116,6 +124,7 @@ python3 -B -W error::ResourceWarning -m unittest discover -s tests -t .   # full
 xvfb-run -a python3 -B tools/gui_selftest.py                              # real window (Linux, virtual display)
 python3 -B tools/benchmark.py                                             # timing + correctness
 python3 -B -m publishing_checker example/manifest.json example/assembled_clean.docx           # PASS, exit 0
+python3 -B -m publishing_checker example/manifest.json example/assembled_clean.epub           # PASS, exit 0
 python3 -B -m publishing_checker example/manifest.json example/assembled_with_problems.txt    # DIFFERENCES (4), exit 1
 ```
 
@@ -126,6 +135,22 @@ then `uv python find 3.14`). Start the virtual display with `xvfb-run -a` in the
 test. Screenshots for visual review: `import -window root -crop WxH+X+Y out.png` (ImageMagick)
 inside the same `xvfb-run`; run such scratch scripts with `-B` so no `__pycache__` is left. On
 Windows: `py -3 -B -m unittest discover -s tests -t .` and `py -3 -B tools\gui_selftest.py`.
+
+## Evidence for 1.7.0 (Linux only)
+
+Measured 2026-11-08 on Linux 6.18 (shared cloud machine, 4 CPUs):
+
+- Full suite, 365 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0.3), 3.11.18,
+  3.12.3 (Tk 8.6.14), 3.13.18 and 3.14.6 (Tk 9.0.3); the usual 7-8 skips. 21 tests are new (20 in
+  `tests/test_epub.py`, one for the example EPUB). Disabling the hidden-text, DRM, style-sheet
+  and spine checks one at a time makes their tests fail.
+- Real-window self-test: 14/14 on Tk 8.6.14 and Tk 9.0.3 (the new item checks an EPUB through the
+  window and a changed Word footnote in the comparison card).
+- Examples: `assembled_clean.docx` and `assembled_clean.epub` PASS; problems give DIFFERENCES
+  (exit 1). Regenerating the example rewrote the other files byte for byte.
+- Benchmark: all seven scenarios CORRECT; the 120,000-word book as EPUB checked in about 0.1 s
+  clean and 0.5 s with every paragraph edited (all 1,200 listed).
+- Not seen: EPUBs made by real tools (fixtures are hand-built EPUB 3 packages), and Windows.
 
 ## Evidence for 1.6.0 (Linux only)
 
@@ -180,8 +205,8 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (344 tests, 3-5 explained skips); the real-window self-test
-(13 items); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
+inside-the-ZIP message; the test suite (365 tests, 3-5 explained skips); the real-window self-test
+(14 items); the example EPUB (checklist 4b.7); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
 banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
 card, find, Copy report, text size, Help menu; save, cancel,
 both replace questions and refusal to overwrite an input; inputs changed after a check, during the
@@ -193,14 +218,16 @@ editor (add, order, headings, protected, problems, refusal over a chapter file, 
 question, save, edit, cancel). Then: merge, tag and release only with Jason's approval and the
 platform's permissions.
 
-## Later (not in 1.6.0)
+## Later (not in 1.7.0)
 
-- Other formats: `.doc`, `.rtf`, `.odt`, `.pdf`, `.epub`, Strict Open XML `.docx`.
-- EPUB fidelity checks.
+- Other formats: `.doc`, `.rtf`, `.odt`, `.pdf`, Strict Open XML `.docx`.
+- EPUB: an option to leave out non-chapter pages (cover, copyright) without listing them as
+  approved text; matching EPUB note links with Word native notes; an EPUB produced by real tools
+  (Vellum, Atticus, Calibre, Word) has not been tried.
 - Header and footer text comparison (now named as not checked).
 - Remembering recent files would need a settings file; not done, because the program writes
   nothing unasked. Drag-and-drop needs a non-standard Tk extension.
-- Anything the Windows verification of 1.6.0 finds (for example unrecognised elements in files
+- Anything the Windows verification of 1.7.0 finds (for example unrecognised elements in files
   saved by real Word).
 
 ## Working rules for AI sessions

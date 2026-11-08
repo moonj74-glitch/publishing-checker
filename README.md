@@ -8,6 +8,7 @@ reports:
 - missing chapters, chapters in the wrong order, and chapters that appear twice;
 - missing, added, changed, moved and duplicated paragraphs (with "expected" and "actual" excerpts);
 - changed, missing, added or moved Word footnotes and endnotes;
+- the same for the finished **e-book**: an EPUB is checked against the approved chapters too;
 - any change inside chapters you mark as **protected**;
 - inputs it cannot read completely (for example Word tracked changes), as an **ERROR**, never as a pass.
 
@@ -45,6 +46,8 @@ a buyer from the city wants), against its three approved chapters and shows the 
 **Help > Try the example** loads the same example:
 
 - `example\assembled_clean.docx` gives **PASS**;
+- `example\assembled_clean.epub`, the same story as an e-book, also gives **PASS** (choose it with
+  the second **Browse...**);
 - `example\assembled_with_problems.txt` gives **DIFFERENCES**: a duplicated paragraph, a changed
   punctuation mark (an em dash replaced by a hyphen) in the protected chapter 2, a missing paragraph
   in chapter 3, and chapters 2 and 3 in the wrong order.
@@ -87,8 +90,8 @@ In the window you can select report text and copy it with **Ctrl+C**.
    chapter files in order: click **New...** next to the manifest box (the manifest editor, below).
    Only files listed in the manifest count as approved: the checker never guesses from file names,
    dates or words like "FINAL". (You can also write the manifest by hand: next section.)
-3. Choose the assembled manuscript with **Browse...**, click **Run check** (or press **F5**) and
-   read the result. The window stays usable while it checks (a very long, heavily changed book can
+3. Choose the assembled manuscript with **Browse...** (a Word or text file, or the finished EPUB
+   e-book), click **Run check** (or press **F5**) and read the result. The window stays usable while it checks (a very long, heavily changed book can
    take a minute); if you change a file choice during a check, run it again before saving.
 4. To keep the report, click **Save report...** (**Ctrl+S**). It suggests a name next to the
    manuscript (e.g. `My Book - check report.txt`); you can change it. **Copy report** puts the
@@ -135,6 +138,7 @@ menu) makes the manifest without typing any code:
 ```
 py -3 -m publishing_checker path\to\manifest.json path\to\manuscript.docx
 py -3 -m publishing_checker path\to\manifest.json path\to\manuscript.docx --save-report report.txt
+py -3 -m publishing_checker path\to\manifest.json path\to\book.epub
 ```
 
 (On macOS/Linux use `python3` instead of `py -3`.)
@@ -264,6 +268,8 @@ present and prepare checks, and decide nothing themselves.
 side-by-side comparison. The example is now a real short story ("The Lighthouse Keeper": Mara,
 Jonah, the harbor master Ellery Vance and her late grandfather Tobias); it has the same four
 planted problems, but its report quotes different paragraph and line numbers.
+*Changed in 1.7.0:* an `.epub` file can be checked (section 7); before, it gave `RESULT: ERROR`
+("unsupported file type"). Results for `.txt` and `.docx` files are unchanged.
 *Changed in 1.6.0:* a Word file with **native footnotes or endnotes** is now compared instead of
 giving `RESULT: ERROR`: it can give `RESULT: PASS`, `RESULT: DIFFERENCES` or another result like
 any other file. A note whose text is missing or unreadable, and the other cases listed under
@@ -372,7 +378,29 @@ reported as different, because the text differs.
   Elements from other XML namespaces are never mistaken for Word paragraphs, runs or text, even
   when they have the same names. Word text stored inside unrecognised content is still an ERROR
   ("Omitted text").
-- Not supported: `.doc`, `.rtf`, `.odt`, `.pdf`, `.epub`, "Strict Open XML" `.docx`.
+- **`.epub`** (version 1.7.0; EPUB 2 or 3, usually the assembled manuscript, so the finished
+  e-book is checked against the approved chapters). The checker reads the book's own reading order
+  (the spine of its default rendition) and the text of each XHTML document, as paragraphs: each
+  paragraph, heading, list item, block quotation and table cell is one paragraph, and a line break
+  counts as a space. Report locations name the document, for example
+  `paragraph 312 (chapter07.xhtml)`.
+  - **ERROR (cannot pass):** a file that is not a valid EPUB, DRM encryption (check the file made
+    before DRM is added; scrambled fonts are fine), a reading order that refers to missing,
+    repeated or unsupported documents, text that is not UTF-8 or UTF-16, equations (MathML), and
+    hidden text (the `hidden` attribute, or `display:none`, `visibility:hidden` or `font-size:0`
+    written on the element).
+  - **Not checked** (PASS (LIMITED COVERAGE), named in the report): pictures, SVG drawings and media,
+    including any text in them; style sheets that can hide or add text (the checker does not apply
+    CSS); the bullets and numbers of lists and the quotation marks of `q` elements (the reading
+    system adds them); ruby; elements it does not recognise; documents outside the main reading
+    order (`linear="no"`); further renditions.
+  - Everything in the reading order counts, including the cover text, title, copyright, contents
+    and "about the author" pages. List them in the approved text (the front matter file, or a
+    chapter entry with its own heading), or the report lists them as added text.
+  - EPUB notes are links and ordinary text: the note number and the note text are compared where
+    the book puts them. A book whose approved Word files use native footnotes is therefore
+    reported as different from its EPUB, and the report says why.
+- Not supported: `.doc`, `.rtf`, `.odt`, `.pdf`, "Strict Open XML" `.docx`.
 
 ## 8. Saving reports safely
 
@@ -415,17 +443,19 @@ elements at every position, including tables and content controls), the security
 one lowered to show it is enforced, and realistic long and illustrated books that must fit),
 the window's banner, navigator and colour marks, the manifest editor's logic, and native
 footnotes and endnotes (renumbered, changed, missing, moved, reordered, typed imitations, broken
-notes parts, notes on headings, and every safety check inside note text).
-`python tools/make_example.py` regenerates the example `.docx` files.
+notes parts, notes on headings, and every safety check inside note text), and EPUB files (reading
+order, markup, hidden text, DRM, pictures, style sheets, lists, broken packages and encodings).
+`python tools/make_example.py` regenerates the example files.
 
 **Real-window test.** `py -3 -B tools\gui_selftest.py` (Windows) or `python3 -B tools/gui_selftest.py`
-opens the actual window and drives it automatically (13 items). It covers invalid then valid input,
+opens the actual window and drives it automatically (14 items). It covers invalid then valid input,
 responsiveness during a 3-second check, Ctrl+C copying, saving, cancelling, overwriting and refusing
 to overwrite an input, input files edited after and during a check, changing the selected file
 mid-check, closing the window mid-check, the navigator and the exact position of the colour marks
 (with an emoji, which Tk 8.6 and Tk 9 count differently), find, Copy report and text size, and the
 manifest editor from adding files to a saved manifest that passes, the welcome page, its example
-button and the book map (hover and click), and the side-by-side comparison. It uses artificial
+button and the book map (hover and click), the side-by-side comparison, and an EPUB manuscript
+plus a changed Word footnote shown in the comparison card. It uses artificial
 files in a
 temporary folder whose
 path has spaces and non-ASCII characters. It prints PASS/FAIL per item and exits 0 only if all
@@ -441,7 +471,8 @@ back took the same time. A 250,000-word Word manuscript with ordinary direct for
 556,000 XML elements) passed in about 3 s using about 300 MB of memory (version 1.4.0). A
 300,000-word book with about ten edits in every paragraph took about 12 s (version 1.3.0; the
 window stays responsive meanwhile). Version 1.5.0 changes only the window and the example, not
-the check. Version 1.6.0 adds two scenarios with 400 footnotes (10 per chapter): the clean book
+the check. Version 1.7.0 adds the same book as an EPUB: clean, about 0.1 s; every paragraph
+edited, about 0.5 s with all 1,200 changes listed. Version 1.6.0 adds two scenarios with 400 footnotes (10 per chapter): the clean book
 checked in about 0.2 s, and with every footnote edited all 400 changes were listed in about 0.2 s.
 Times on other computers will differ.
 
@@ -461,13 +492,13 @@ The expanded 110-test suite was also verified on Windows: 108 passed and the sam
 were skipped.
 
 These Windows results are for version 1.0.0. The automated tests of the 1.3.2 security revision
-were also run on Windows (see Security limits below). Versions 1.1.0 to 1.6.0 have **not yet been
+were also run on Windows (see Security limits below). Versions 1.1.0 to 1.7.0 have **not yet been
 verified on Windows by hand**: the launchers, the real window with its background check, the
 manifest editor, the native file dialogs, and Windows paths.
 
-For versions 1.5.0 and 1.6.0 the real window was tested on **Linux** with `tools/gui_selftest.py` on a virtual
+For versions 1.5.0 to 1.7.0 the real window was tested on **Linux** with `tools/gui_selftest.py` on a virtual
 display, with both Tk generations: Python 3.12.3 with Tk 8.6.14, and Python 3.14.6 with Tk 9.0.3
-(the Tk generation of current Windows Python installers). All 13 items passed on both, and the
+(the Tk generation of current Windows Python installers). All items passed on both (14 in 1.7.0), and the
 longest pause of the window during a 3-second check was about 25 ms. This is evidence for the
 window logic, not for Windows.
 
@@ -481,7 +512,7 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
 2. In Command Prompt: `py -3 -B -m unittest discover -s tests -t .` (or `python` instead of
    `py -3`): expect OK, with skips only for the missing-Tkinter test, the two Unix-only tests
    and (without Developer Mode) symbolic links.
-3. `py -3 -B tools\gui_selftest.py`: expect "13 passed, 0 failed".
+3. `py -3 -B tools\gui_selftest.py`: expect "14 passed, 0 failed".
 4. Double-click `Start Publishing Checker.bat`. Check the example: Browse to `example\manifest.json`
    and `example\assembled_clean.docx`, click Run check, select some report text and press Ctrl+C
    (paste it into Notepad), click Save report..., Cancel, Save again, confirm that the native
@@ -491,7 +522,8 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
 
 - **Text integrity only** (main text and Word footnotes/endnotes): not formatting (bold, italics,
   styles, fonts, all-caps display), layout, page breaks, images, headers/footers, note numbering or
-  numbering style, comments, citations or EPUB validity.
+  numbering style, comments, citations, or whether an EPUB is valid for a store (use the store's
+  own checker, such as EPUBCheck, for that).
 - Text that is present but not visible for formatting reasons (white or tiny text) is compared as
   normal text and not flagged.
 - Paragraph structure matters: a heading must be its own paragraph, and in `.txt` files the heading
@@ -520,11 +552,11 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
 
 | Path | Purpose |
 |---|---|
-| `publishing_checker/` | The program: reading (`readers.py`, `opc.py`), limits (`limits.py`, `docx_limits.py`, `work_budget.py`), the manifest (`manifest.py`), comparison (`compare.py`, `check.py`), the report (`report.py`, `presentation.py`), saving (`saving.py`, `safe_directory.py`, `windows_directory.py`), the command line (`cli.py`) and the window (`gui.py`, `report_view.py`, `manifest_editor.py`, `manifest_builder.py`). |
-| `example/` | Artificial example: manifest, approved sources, a clean and a problem manuscript. |
+| `publishing_checker/` | The program: reading (`readers.py`, `opc.py`, `notes.py` for Word notes, `epub.py` for e-books), limits (`limits.py`, `docx_limits.py`, `work_budget.py`), the manifest (`manifest.py`), comparison (`compare.py`, `check.py`), the report (`report.py`, `presentation.py`), saving (`saving.py`, `safe_directory.py`, `windows_directory.py`), the command line (`cli.py`) and the window (`gui.py`, `report_view.py`, `manifest_editor.py`, `manifest_builder.py`). |
+| `example/` | Artificial example: manifest, approved sources, a clean manuscript (Word and EPUB) and a problem manuscript. |
 | `docs/window.png` | Screenshot of the window, shown in this README. |
-| `tests/` | Automated tests and a tiny `.docx` builder for artificial test files. |
-| `tools/make_example.py` | Regenerates the example `.docx` files. |
+| `tests/` | Automated tests and tiny `.docx` and `.epub` builders for artificial test files. |
+| `tools/make_example.py` | Regenerates the example `.docx` and `.epub` files. |
 | `tools/benchmark.py` | Times the check on artificial books (temporary folder only) and verifies the results. |
 | `tools/gui_selftest.py` | Drives the real window automatically (temporary folder only) and prints PASS/FAIL per item. |
 | `WINDOWS-CHECKLIST.md` | Click-by-click Windows verification steps for a release candidate. |

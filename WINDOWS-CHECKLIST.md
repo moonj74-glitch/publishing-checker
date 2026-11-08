@@ -1,4 +1,4 @@
-# Windows verification checklist (release candidate 1.6.0)
+# Windows verification checklist (release candidate 1.7.0)
 
 Use this checklist to verify one exact release candidate on a Windows PC before it is published.
 It takes about an hour. Everything uses **artificial files** (the example book and files made
@@ -36,11 +36,11 @@ Copy the output into the log. If it says `'py' is not recognized`, run the same 
 `python` instead of `py -3`, and use `python` instead of `py -3` in every later step.
 
 **0.3** Check the ZIP's fingerprint. In the same window run (if your browser renamed the file,
-for example to `publishing-checker-v1.6.0 (1).zip`, use that name):
+for example to `publishing-checker-v1.7.0 (1).zip`, use that name):
 
 ```
 cd /d "%USERPROFILE%\Downloads"
-certutil -hashfile publishing-checker-v1.6.0.zip SHA256
+certutil -hashfile publishing-checker-v1.7.0.zip SHA256
 ```
 
 Copy the long hexadecimal line into the log. It must equal the SHA-256 given with the release
@@ -48,7 +48,7 @@ candidate. **If it differs, stop: this is a different file.**
 
 **0.4** Extract it. In File Explorer, right-click the ZIP and choose **Extract All...**. Click
 **Browse...**, choose your **Documents** folder, click **Select Folder**, then **Extract**.
-In this checklist, **"the program folder"** is `Documents\publishing-checker-v1.6.0`: the folder
+In this checklist, **"the program folder"** is `Documents\publishing-checker-v1.7.0`: the folder
 that contains `README.md` and the two `.bat` files. (If you find a folder of the same name inside
 it, use the inner one.)
 
@@ -82,7 +82,7 @@ Enter. A Command Prompt opens in the program folder. Run:
 py -3 -B -m unittest discover -s tests -t .
 ```
 
-**2.2** Expected after about 10-30 seconds: `Ran 344 tests`, then `OK (skipped=N)` with N between
+**2.2** Expected after about 10-30 seconds: `Ran 365 tests`, then `OK (skipped=N)` with N between
 3 and 5 (usually 4). Copy the last 5 lines into the log. The expected skips on Windows are:
 
 - the test for a **missing** Tkinter (Tkinter is installed, so it does not apply);
@@ -104,9 +104,9 @@ runs (about 30 seconds); windows open and close by themselves.
 py -3 -B tools\gui_selftest.py
 ```
 
-**3.2** Expected: the first line says `real window self-test` for version 1.6.0, the next lines
+**3.2** Expected: the first line says `real window self-test` for version 1.7.0, the next lines
 name your Windows, Python and Tk versions and a test folder whose name has spaces and accented
-letters, then thirteen lines starting with `PASS`, and finally `13 passed, 0 failed.` Copy the whole
+letters, then fourteen lines starting with `PASS`, and finally `14 passed, 0 failed.` Copy the whole
 output into the log.
 
 This drives the real window but answers the file dialogs itself. The native dialogs, the clipboard
@@ -115,7 +115,7 @@ and the window's appearance are checked by hand below.
 ## 4. The window: dialogs, clipboard and appearance
 
 **4.1** Double-click **`Start Publishing Checker.bat`** in the program folder. Expected: a window
-titled **Publishing Checker 1.6.0** (a black console window may stay behind it; leave it open).
+titled **Publishing Checker 1.7.0** (a black console window may stay behind it; leave it open).
 Below the file boxes a light banner says **Ready to check**, and the large box shows a welcome page
 with the program's icon (a page with a green tick), three numbered steps, and buttons **New
 manifest...**, **Try the example** and **How to check a book**; the left panel says "Chapters and
@@ -187,10 +187,15 @@ Paste into Notepad (Ctrl+V): the whole report, from `PUBLISHING CHECKER REPORT` 
 
 **4b.6** Open each menu once (**File**, **Check**, **Help**) and note anything unclear. Click
 **Help > How to check a book**: a one-page guide opens; close it. Click **Help > About Publishing
-Checker**: it shows version 1.6.0. Click **Help > Try the example**: the boxes now show the program's
+Checker**: it shows version 1.7.0. Click **Help > Try the example**: the boxes now show the program's
 own `example` folder; press **F5**: DIFFERENCES with 4 findings. (Nothing in `example` is changed.)
 
-**4b.7** Choose `Documents\pc test\manifest.json` and `assembled_clean.docx` again (Browse) and
+**4b.7** The e-book: with the second **Browse...** choose `Documents\pc test\assembled_clean.epub`
+(the Open dialog's file type list says "Word, text or EPUB") and press **F5**. Expected: a green
+**PASS** banner and three green chapter blocks, and the report's notes say nothing about content
+that was not checked.
+
+**4b.8** Choose `Documents\pc test\manifest.json` and `assembled_clean.docx` again (Browse) and
 press **F5**: PASS. Keep the window open for section 5.
 
 ## 5. Saving: save, cancel, overwrite, refuse
@@ -312,7 +317,7 @@ don't have to type its name):
 
 ```
 set "HERE=%CD%"
-cd /d "%USERPROFILE%\Documents\publishing-checker-v1.6.0"
+cd /d "%USERPROFILE%\Documents\publishing-checker-v1.7.0"
 py -3 -B -m publishing_checker "%HERE%\manifest.json" "%HERE%\assembled_clean.docx"
 echo Exit code %ERRORLEVEL%
 ```
@@ -339,7 +344,7 @@ robocopy "$env:USERPROFILE\Documents\pc test" "$long" /E /NFL /NDL /NJH
 somewhere else):
 
 ```
-cd "$env:USERPROFILE\Documents\publishing-checker-v1.6.0"
+cd "$env:USERPROFILE\Documents\publishing-checker-v1.7.0"
 py -3 -B -m publishing_checker "$long\manifest.json" "$long\assembled_clean.docx"; "Exit code $LASTEXITCODE"
 ```
 
@@ -401,7 +406,7 @@ blank document, choose **View > Outline**, click **Show Document**, then **Inser
 `pc master.docx`. Expected: **ERROR - CHECK INCOMPLETE** with a finding "Linked subdocument" that
 explains how to unlink it. Other findings may be listed too; it must never be a PASS.
 
-## 11c. Real Word footnotes (new in 1.6.0)
+## 11c. Real Word footnotes (new in 1.7.0)
 
 These steps check footnotes made by the real Word program.
 
