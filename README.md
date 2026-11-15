@@ -414,11 +414,13 @@ reported as different, because the text differs.
   - Everything in the reading order counts, including the cover text, title, copyright, contents
     and "about the author" pages. List them in the approved text (the front matter file, or a
     chapter entry with its own heading), or the report lists them as added text.
-  - Tried with files made by real programs (version 1.7.1): pandoc 3.1.3 (EPUB 2 and EPUB 3)
-    and LibreOffice 24.2 (EPUB export) give the expected results; see `tests/test_real_tools.py`.
+  - Tried with files made by real programs (version 1.7.1): pandoc 3.1.3 (EPUB 2 and EPUB 3),
+    LibreOffice 24.2 (EPUB export) and Calibre 7.6 (its default EPUB) give the expected results;
+    see `tests/test_real_tools.py`. Calibre adds a cover picture with the title drawn in it, so its
+    EPUB gives PASS (LIMITED COVERAGE) with the picture named.
     One real tool problem showed up: LibreOffice 24.2's EPUB export leaves out a table's header
     row (and list numbers and bullets), and the check reports the header text as missing.
-    Vellum, Atticus, Calibre and Word's own e-book export have not been tried.
+    Vellum, Atticus and Word's own e-book export have not been tried.
   - EPUB notes are links and ordinary text: the note number and the note text are compared where
     the book puts them. A book whose approved Word files use native footnotes is therefore
     reported as different from its EPUB, and the report says why.
@@ -468,11 +470,11 @@ footnotes and endnotes (renumbered, changed, missing, moved, reordered, typed im
 notes parts, notes on headings, and every safety check inside note text), and EPUB files (reading
 order, markup, hidden text, DRM, pictures, style sheets, lists, broken packages and encodings),
 quote/dash-only labelling (never a PASS), and files made by real programs (version 1.7.1):
-Word files and EPUBs saved by pandoc 3.1.3 and LibreOffice 24.2 from the example story, including
+Word files and EPUBs saved by pandoc 3.1.3, LibreOffice 24.2 and Calibre 7.6 from the example story, including
 real footnotes and a footnote changed after saving, and a chapter with lists, a picture, a table, a
 block quotation and a footnote. Those files are in `tests/fixtures/real_tools/`
 (the versions are in `TOOLS.txt` there); `tools/make_real_tool_fixtures.py` regenerates them and
-needs pandoc and LibreOffice, which the tests themselves do not.
+needs pandoc, LibreOffice and Calibre, which the tests themselves do not.
 `python tools/make_example.py` regenerates the example files.
 
 **Real-window test.** `py -3 -B tools\gui_selftest.py` (Windows) or `python3 -B tools/gui_selftest.py`
@@ -573,8 +575,8 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
   shown as missing + added. This affects only how differences are described, never PASS or FAIL.
 - The window notices edited input files by size and modification time every 2 seconds; saving
   always re-checks the exact SHA-256 fingerprints.
-- Word files and EPUBs from pandoc and LibreOffice have been tried (section 7 and section 9); files
-  saved by Microsoft Word itself, and EPUBs from Vellum, Atticus or Calibre, have not.
+- Word files and EPUBs from pandoc, LibreOffice and Calibre have been tried (sections 7 and 9);
+  files saved by Microsoft Word itself, and EPUBs from Vellum or Atticus, have not.
 - The window's visual appearance and the native file dialogs have not been visually verified.
   See "Verified on Windows" above for what has been checked.
 
@@ -585,8 +587,8 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
 | `publishing_checker/` | The program: reading (`readers.py`, `opc.py`, `notes.py` for Word notes, `epub.py` for e-books), limits (`limits.py`, `docx_limits.py`, `work_budget.py`), the manifest (`manifest.py`), comparison (`compare.py`, `check.py`, `typography.py` for the quote/dash label), the report (`report.py`, `presentation.py`), saving (`saving.py`, `safe_directory.py`, `windows_directory.py`), the command line (`cli.py`) and the window (`gui.py`, `report_view.py`, `manifest_editor.py`, `manifest_builder.py`). |
 | `example/` | Artificial example: manifest, approved sources, a clean manuscript (Word and EPUB) and a problem manuscript. |
 | `docs/window.png` | Screenshot of the window, shown in this README. |
-| `tests/` | Automated tests and tiny `.docx` and `.epub` builders for artificial test files; `tests/fixtures/real_tools/` holds files made by pandoc and LibreOffice from the example story. |
-| `tools/make_real_tool_fixtures.py` | Regenerates `tests/fixtures/real_tools/` (needs pandoc and LibreOffice; developers only). |
+| `tests/` | Automated tests and tiny `.docx` and `.epub` builders for artificial test files; `tests/fixtures/real_tools/` holds files made by pandoc, LibreOffice and Calibre from the example story. |
+| `tools/make_real_tool_fixtures.py` | Regenerates `tests/fixtures/real_tools/` (needs pandoc, LibreOffice and Calibre; developers only). |
 | `tools/make_example.py` | Regenerates the example `.docx` and `.epub` files. |
 | `tools/benchmark.py` | Times the check on artificial books (temporary folder only) and verifies the results. |
 | `tools/gui_selftest.py` | Drives the real window automatically (temporary folder only) and prints PASS/FAIL per item. |

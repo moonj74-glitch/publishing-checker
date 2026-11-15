@@ -141,5 +141,30 @@ class RealToolFeatures(unittest.TestCase):
         self.assertEqual(text.rstrip().splitlines()[-1], "RESULT: DIFFERENCES")
 
 
+class CalibreFiles(unittest.TestCase):
+    """Calibre 7.6's default EPUB, converted from pandoc's Word files."""
+
+    def test_story_passes_with_its_generated_cover_named(self):
+        result = run_check(EXAMPLE_MANIFEST, fixture("calibre.epub"))
+        text = render(result)
+        self.assertEqual(result.status, "PASS (LIMITED COVERAGE)", text)
+        self.assertEqual([(f.severity, f.kind) for f in result.findings], [("NOTE", "Not checked")])
+        self.assertIn("1 picture(s)", result.findings[0].message)
+        self.assertEqual(text.rstrip().splitlines()[-1], "RESULT: PASS (LIMITED COVERAGE)")
+
+    def test_features_chapter(self):
+        result = readers.read_document(fixture("features-calibre.epub"), "features-calibre.epub")
+        kinds = sorted((f.severity, f.kind) for f in result.findings)
+        self.assertEqual(kinds, [("NOTE", "Document note"), ("NOTE", "Not checked"), ("NOTE", "Not checked")])
+        texts = [p.text for p in result.paragraphs]
+        # Calibre writes the bullet as a character (compared) and the numbered list as a list (named).
+        self.assertIn("\u2022 A bullet", texts)
+        self.assertIn("First numbered item", texts)
+        self.assertIn("Name", texts)
+        # Its footnote is a plain link and a notes section: compared as ordinary text.
+        self.assertIn("Text with a footnote.1", texts)
+        self.assertIn("The note text.", texts)
+
+
 if __name__ == "__main__":
     unittest.main()

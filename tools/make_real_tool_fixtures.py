@@ -2,9 +2,9 @@
 
 The checker's other tests build Word and EPUB files by hand, imitating the
 markup of real programs. These files are made by real programs instead:
-pandoc and LibreOffice, from the artificial example story in example/sources.
+pandoc, LibreOffice and Calibre, from the artificial example story in example/sources.
 They are committed, so the tests need neither program; this script is only for
-regenerating them. It needs `pandoc` and LibreOffice (`soffice`) on the PATH,
+regenerating them. It needs `pandoc`, LibreOffice (`soffice`) and Calibre (`ebook-convert`) on the PATH,
 writes only into tests/fixtures/real_tools/ and a temporary folder, and never
 changes example/.
 
@@ -158,7 +158,7 @@ def version(*args: str) -> str:
 
 
 def main() -> int:
-    for tool in ("pandoc", "soffice"):
+    for tool in ("pandoc", "soffice", "ebook-convert"):
         if not shutil.which(tool):
             print(f"{tool} is not installed; nothing was written.")
             return 2
@@ -186,9 +186,16 @@ def main() -> int:
             shutil.copyfile(os.path.join(tmp, name), os.path.join(OUT, name))
         names += footnote_set(tmp, office)
         names += feature_set(tmp, office)
+        # Calibre: its default EPUB (with the cover picture it generates) from pandoc's Word files.
+        for source, target in (("pandoc.docx", "calibre.epub"),
+                               (os.path.join("features", "features-pandoc.docx"), "features-calibre.epub")):
+            run("ebook-convert", source, target, cwd=tmp)
+            shutil.copyfile(os.path.join(tmp, target), os.path.join(OUT, target))
+            names.append(target)
     with open(os.path.join(OUT, "TOOLS.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("Made by tools/make_real_tool_fixtures.py from the artificial example story with:\n"
-                f"  {version('pandoc', '--version')}\n  {version('soffice', '--version')}\n")
+                f"  {version('pandoc', '--version')}\n  {version('soffice', '--version')}\n"
+                f"  {version('ebook-convert', '--version')}\n")
     print(f"Wrote {len(names)} files to {OUT}")
     return 0
 

@@ -55,7 +55,7 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 | `publishing_checker/gui.py` | The window: worker thread + queue polled with `root.after`; timers cancelled on close; 2-second input watcher; saving re-checks SHA-256. Welcome page, banner, book map, navigator, colour marks, side-by-side comparison card, find, Copy report, text size, menu, shortcuts, DPI awareness on Windows, an icon drawn at 16-64 px. Test hooks: the first three `StringVar`s are manifest, manuscript, status; buttons "Run check" and "Save report..." get their commands through `configure`; exactly one `insert` per `show`. |
 | `publishing_checker/report_view.py` | Pure functions: navigator outline, colour marks, banner text, book-map layout (`book_map_layout`, `block_at`) and comparison excerpts (`excerpts`, `segments`) from a result/report; `tk_index` converts columns for Tk 8.6 (characters above U+FFFF count twice) and Tk 9. |
 | `publishing_checker/manifest_builder.py`, `manifest_editor.py` | Manifest editor logic (draft, validation in plain words, relative paths, heading suggestions) and its window. |
-| `tests/fixtures/real_tools/`, `tools/make_real_tool_fixtures.py` | Files made by pandoc 3.1.3 and LibreOffice 24.2 from the example story (Word, EPUB 2/3, curly quotes, real footnotes) and a features chapter (lists, picture, table, quotation, footnote) and the developer tool that regenerates them (needs both programs; the tests do not). Read only by `tests/test_real_tools.py`. |
+| `tests/fixtures/real_tools/`, `tools/make_real_tool_fixtures.py` | Files made by pandoc 3.1.3, LibreOffice 24.2 and Calibre 7.6 from the example story (Word, EPUB 2/3, curly quotes, real footnotes) and a features chapter (lists, picture, table, quotation, footnote) and the developer tool that regenerates them (needs all three programs; the tests do not). Regenerating rewrites every file (new IDs and dates); commit only files whose content changed. Read only by `tests/test_real_tools.py`. |
 | `tools/gui_selftest.py` | Drives the real window (14 items). `tools/benchmark.py` times and verifies. `tools/make_example.py` writes the whole example (the story text lives there) and derives the problem manuscript's four planted problems in code. |
 
 To recognise a new harmless Word element, add it to `METADATA_REASONS` **with its reason** and to
@@ -129,7 +129,10 @@ pull request and the release notes (it cannot be written into the commit it is b
    still DIFFERENCES, exit 1. A features chapter (numbered list, bullet, picture, table, block
    quotation, footnote) from both tools gives the expected results (Word: numbering ERROR, picture
    not checked, table and note explained); LibreOffice's EPUB export drops the table header row and
-   list numbers, and the check reports the header text as missing.
+   list numbers, and the check reports the header text as missing. Calibre 7.6's default EPUB
+   passes with its generated cover picture named (PASS (LIMITED COVERAGE)); it writes bullets as
+   text, numbered lists as lists, and footnotes as plain links. Calibre's EPUB 3 option crashed
+   (a Calibre bug), so only its default EPUB 2 output is covered.
 
 ## Commands (repository folder)
 
@@ -154,9 +157,9 @@ Windows: `py -3 -B -m unittest discover -s tests -t .` and `py -3 -B tools\gui_s
 
 Measured 2026-11-15 on Linux 6.18 (shared cloud machine):
 
-- Full suite, 385 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0), 3.11.18,
-  3.12.3 (Tk 8.6), 3.13.18 and 3.14.6 (Tk 9.0); 7-8 skips as before. 16 tests are new: 8 in
-  `tests/test_typography.py`, 8 in `tests/test_real_tools.py`. Making `style_only` always false,
+- Full suite, 387 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0), 3.11.18,
+  3.12.3 (Tk 8.6), 3.13.18 and 3.14.6 (Tk 9.0); 7-8 skips as before. 18 tests are new: 8 in
+  `tests/test_typography.py`, 10 in `tests/test_real_tools.py`. Making `style_only` always false,
   or true for any change, makes them fail.
 - Real-window self-test: 14/14 on Tk 8.6 and Tk 9.0. Screenshot of the banner with the curly-quote
   file checked: fits on one line.
@@ -164,7 +167,7 @@ Measured 2026-11-15 on Linux 6.18 (shared cloud machine):
   the protected chapter) now labelled quotes/dashes only. `tools/make_example.py` rewrote
   `example/` byte for byte.
 - Benchmark: all seven scenarios CORRECT, same times as 1.7.0.
-- Not seen: Windows, files saved by Microsoft Word, EPUBs from Vellum/Atticus/Calibre.
+- Not seen: Windows, files saved by Microsoft Word, EPUBs from Vellum/Atticus.
 
 ## Evidence for 1.7.0 (Linux only)
 
@@ -236,7 +239,7 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (385 tests, 3-5 explained skips); the real-window self-test
+inside-the-ZIP message; the test suite (387 tests, 3-5 explained skips); the real-window self-test
 (14 items); the example EPUB (checklist 4b.7); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
 banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
 card, find, Copy report, text size, Help menu; save, cancel,
@@ -253,8 +256,8 @@ platform's permissions.
 
 - Other formats: `.doc`, `.rtf`, `.odt`, `.pdf`, Strict Open XML `.docx`.
 - EPUB: an option to leave out non-chapter pages (cover, copyright) without listing them as
-  approved text; matching EPUB note links with Word native notes; EPUBs from pandoc and LibreOffice
-  have been tried (1.7.1), but not from Vellum, Atticus, Calibre or Word.
+  approved text; matching EPUB note links with Word native notes; EPUBs from pandoc, LibreOffice
+  and Calibre have been tried (1.7.1), but not from Vellum, Atticus or Word.
 - An explicit, manifest-level choice to treat quote/dash style as equal. Not done: it would let
   a different text PASS, so it needs Jason's decision; 1.7.1 only labels such differences.
 - Header and footer text comparison (now named as not checked).
