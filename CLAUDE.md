@@ -55,7 +55,7 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 | `publishing_checker/gui.py` | The window: worker thread + queue polled with `root.after`; timers cancelled on close; 2-second input watcher; saving re-checks SHA-256. Welcome page, banner, book map, navigator, colour marks, side-by-side comparison card, find, Copy report, text size, menu, shortcuts, DPI awareness on Windows, an icon drawn at 16-64 px. Test hooks: the first three `StringVar`s are manifest, manuscript, status; buttons "Run check" and "Save report..." get their commands through `configure`; exactly one `insert` per `show`. |
 | `publishing_checker/report_view.py` | Pure functions: navigator outline, colour marks, banner text, book-map layout (`book_map_layout`, `block_at`) and comparison excerpts (`excerpts`, `segments`) from a result/report; `tk_index` converts columns for Tk 8.6 (characters above U+FFFF count twice) and Tk 9. |
 | `publishing_checker/manifest_builder.py`, `manifest_editor.py` | Manifest editor logic (draft, validation in plain words, relative paths, heading suggestions) and its window. |
-| `tests/fixtures/real_tools/`, `tools/make_real_tool_fixtures.py` | Files made by pandoc 3.1.3 and LibreOffice 24.2 from the example story (Word, EPUB 2/3, curly quotes, real footnotes) and the developer tool that regenerates them (needs both programs; the tests do not). Read only by `tests/test_real_tools.py`. |
+| `tests/fixtures/real_tools/`, `tools/make_real_tool_fixtures.py` | Files made by pandoc 3.1.3 and LibreOffice 24.2 from the example story (Word, EPUB 2/3, curly quotes, real footnotes) and a features chapter (lists, picture, table, quotation, footnote) and the developer tool that regenerates them (needs both programs; the tests do not). Read only by `tests/test_real_tools.py`. |
 | `tools/gui_selftest.py` | Drives the real window (14 items). `tools/benchmark.py` times and verifies. `tools/make_example.py` writes the whole example (the story text lives there) and derives the problem manuscript's four planted problems in code. |
 
 To recognise a new harmless Word element, add it to `METADATA_REASONS` **with its reason** and to
@@ -126,7 +126,10 @@ pull request and the release notes (it cannot be written into the commit it is b
    quotes" turned every straight quote curly: 8 correct differences that looked like edits. Now a
    changed paragraph whose words are the same and whose quote/apostrophe/dash/ellipsis characters
    differ says so in the finding, the summary, the chapter overview and the banner. Display only:
-   still DIFFERENCES, exit 1.
+   still DIFFERENCES, exit 1. A features chapter (numbered list, bullet, picture, table, block
+   quotation, footnote) from both tools gives the expected results (Word: numbering ERROR, picture
+   not checked, table and note explained); LibreOffice's EPUB export drops the table header row and
+   list numbers, and the check reports the header text as missing.
 
 ## Commands (repository folder)
 
@@ -151,9 +154,9 @@ Windows: `py -3 -B -m unittest discover -s tests -t .` and `py -3 -B tools\gui_s
 
 Measured 2026-11-15 on Linux 6.18 (shared cloud machine):
 
-- Full suite, 380 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0), 3.11.18,
-  3.12.3 (Tk 8.6), 3.13.18 and 3.14.6 (Tk 9.0); 7-8 skips as before. 11 tests are new: 6 in
-  `tests/test_typography.py`, 5 in `tests/test_real_tools.py`. Making `style_only` always false,
+- Full suite, 383 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0), 3.11.18,
+  3.12.3 (Tk 8.6), 3.13.18 and 3.14.6 (Tk 9.0); 7-8 skips as before. 14 tests are new: 6 in
+  `tests/test_typography.py`, 8 in `tests/test_real_tools.py`. Making `style_only` always false,
   or true for any change, makes them fail.
 - Real-window self-test: 14/14 on Tk 8.6 and Tk 9.0. Screenshot of the banner with the curly-quote
   file checked: fits on one line.
@@ -233,7 +236,7 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (380 tests, 3-5 explained skips); the real-window self-test
+inside-the-ZIP message; the test suite (383 tests, 3-5 explained skips); the real-window self-test
 (14 items); the example EPUB (checklist 4b.7); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
 banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
 card, find, Copy report, text size, Help menu; save, cancel,

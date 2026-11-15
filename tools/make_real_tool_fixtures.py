@@ -16,9 +16,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -92,6 +94,61 @@ def footnote_set(tmp: str, office: tuple) -> list[str]:
         "libreoffice-footnotes.docx", "footnotes-manifest.json"]
 
 
+FEATURES = """# Chapter One
+
+A plain paragraph with *italic* and **bold** words and a [link](https://example.com).
+
+1. First numbered item
+2. Second numbered item
+
+- A bullet
+
+![A lighthouse at night](picture.png)
+
+| Name | Role |
+|------|------|
+| Mara | Keeper |
+
+> A quoted block of text.
+
+Text with a footnote.[^1]
+
+[^1]: The note text.
+"""
+
+
+def tiny_png() -> bytes:
+    """An 8 x 8 orange square (standard library only)."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    rows = b"".join(b"\x00" + b"\xe0\x80\x20" * 8 for _ in range(8))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 8, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def feature_set(tmp: str, office: tuple) -> list[str]:
+    """One chapter with a numbered list, a bullet, a picture, a table, a block
+    quotation and a footnote, as pandoc and LibreOffice write them."""
+    work = os.path.join(tmp, "features")
+    os.makedirs(work)
+    with open(os.path.join(work, "features.md"), "w", encoding="utf-8") as f:
+        f.write(FEATURES)
+    with open(os.path.join(work, "picture.png"), "wb") as f:
+        f.write(tiny_png())
+    run("pandoc", "-f", "markdown-smart", "features.md", "-o", "features-pandoc.docx", cwd=work)
+    run("pandoc", "-f", "markdown-smart", "features.md", "-t", "epub3", "--metadata", "title=Features",
+        "--epub-title-page=false", "-o", "features-pandoc.epub", cwd=work)
+    run(*office, "odt", "features-pandoc.docx", cwd=work)
+    os.replace(os.path.join(work, "features-pandoc.odt"), os.path.join(work, "features-libreoffice.odt"))
+    run(*office, "docx:MS Word 2007 XML", "features-libreoffice.odt", cwd=work)
+    run(*office, "epub", "features-libreoffice.odt", cwd=work)
+    names = ["features-pandoc.docx", "features-pandoc.epub", "features-libreoffice.docx",
+             "features-libreoffice.epub"]
+    for name in names:
+        shutil.copyfile(os.path.join(work, name), os.path.join(OUT, name))
+    return names
+
+
 def run(*args: str, cwd: str) -> None:
     subprocess.run(args, cwd=cwd, check=True, stdout=subprocess.DEVNULL, timeout=300)
 
@@ -128,6 +185,7 @@ def main() -> int:
         for name in names:
             shutil.copyfile(os.path.join(tmp, name), os.path.join(OUT, name))
         names += footnote_set(tmp, office)
+        names += feature_set(tmp, office)
     with open(os.path.join(OUT, "TOOLS.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write("Made by tools/make_real_tool_fixtures.py from the artificial example story with:\n"
                 f"  {version('pandoc', '--version')}\n  {version('soffice', '--version')}\n")

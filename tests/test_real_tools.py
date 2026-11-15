@@ -13,6 +13,7 @@ import tempfile
 import unittest
 import zipfile
 
+from publishing_checker import notes as note_text, readers
 from publishing_checker.check import run_check
 from publishing_checker.report import render
 from publishing_checker.report_view import banner
@@ -84,6 +85,60 @@ class RealToolFiles(unittest.TestCase):
         self.assertIn("thirty-[[two]] years", changed[0].actual)
         self.assertEqual(changed[0].details, ['Changed "one" to "two"'])
         self.assertFalse(changed[0].style_only)
+
+
+class RealToolFeatures(unittest.TestCase):
+    """One chapter with a numbered list, a bullet, a picture, a table, a block
+    quotation and a footnote (FEATURES in tools/make_real_tool_fixtures.py)."""
+
+    def read(self, name: str):
+        result = readers.read_document(fixture(name), name)
+        kinds = sorted((f.severity, f.kind) for f in result.findings)
+        texts = [note_text.display(p.text) for p in result.paragraphs]
+        return kinds, texts
+
+    def test_word_files(self):
+        for name in ("features-pandoc.docx", "features-libreoffice.docx"):
+            with self.subTest(name=name):
+                kinds, texts = self.read(name)
+                # Numbering cannot pass; the picture is named; the table and the note are explained.
+                self.assertEqual(kinds, [("ERROR", "Automatic numbering"), ("NOTE", "Document note"),
+                                                          ("NOTE", "Document note"), ("NOTE", "Not checked")])
+                self.assertEqual(texts[:6], ["Chapter One", "A plain paragraph with italic and bold words and a link.",
+                                             "First numbered item", "Second numbered item", "A bullet",
+                                             "A lighthouse at night"])
+                self.assertEqual(texts[6:10], ["Name", "Role", "Mara", "Keeper"])
+                self.assertEqual(texts[-2:], ["Text with a footnote.[footnote]", "[footnote text] The note text."])
+
+    def test_pandoc_epub(self):
+        kinds, texts = self.read("features-pandoc.epub")
+        self.assertEqual(kinds, [("NOTE", "Document note"), ("NOTE", "Document note"),
+                                                  ("NOTE", "Not checked"), ("NOTE", "Not checked")])
+        self.assertIn("Name", texts)
+        self.assertEqual(texts[-2:], ["Text with a footnote.1", "1. The note text."])
+
+    def test_libreoffice_epub_loses_table_header_and_check_reports_it(self):
+        # LibreOffice 24.2's EPUB export leaves out the table's header row and the
+        # list numbers and bullets: the e-book really does not contain them.
+        kinds, texts = self.read("features-libreoffice.epub")
+        self.assertNotIn("Name", texts)
+        self.assertIn("Mara", texts)
+        self.assertEqual(kinds, [("NOTE", "Document note"), ("NOTE", "Document note"),
+                                                  ("NOTE", "Not checked")])
+        approved = texts[1:6] + ["Name", "Role"] + texts[6:]
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "chapter.txt"), "w", encoding="utf-8") as f:
+                f.write("\n\n".join(approved) + "\n")
+            with open(os.path.join(tmp, "manifest.json"), "w", encoding="utf-8") as f:
+                f.write('{"manifest_version": 1, "sources_include_heading": false, "chapters": '
+                        '[{"heading": "Chapter One", "source": "chapter.txt"}]}')
+            result = run_check(os.path.join(tmp, "manifest.json"), fixture("features-libreoffice.epub"))
+        text = render(result)
+        self.assertEqual(result.status, "DIFFERENCES", text)
+        missing = [f for f in result.findings if f.kind == "Missing passage"]
+        self.assertEqual(len(missing), 1, text)
+        self.assertIn("Name", missing[0].expected)
+        self.assertEqual(text.rstrip().splitlines()[-1], "RESULT: DIFFERENCES")
 
 
 if __name__ == "__main__":

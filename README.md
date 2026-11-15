@@ -415,6 +415,8 @@ reported as different, because the text differs.
     chapter entry with its own heading), or the report lists them as added text.
   - Tried with files made by real programs (version 1.7.1): pandoc 3.1.3 (EPUB 2 and EPUB 3)
     and LibreOffice 24.2 (EPUB export) give the expected results; see `tests/test_real_tools.py`.
+    One real tool problem showed up: LibreOffice 24.2's EPUB export leaves out a table's header
+    row (and list numbers and bullets), and the check reports the header text as missing.
     Vellum, Atticus, Calibre and Word's own e-book export have not been tried.
   - EPUB notes are links and ordinary text: the note number and the note text are compared where
     the book puts them. A book whose approved Word files use native footnotes is therefore
@@ -466,7 +468,8 @@ notes parts, notes on headings, and every safety check inside note text), and EP
 order, markup, hidden text, DRM, pictures, style sheets, lists, broken packages and encodings),
 quote/dash-only labelling (never a PASS), and files made by real programs (version 1.7.1):
 Word files and EPUBs saved by pandoc 3.1.3 and LibreOffice 24.2 from the example story, including
-real footnotes and a footnote changed after saving. Those files are in `tests/fixtures/real_tools/`
+real footnotes and a footnote changed after saving, and a chapter with lists, a picture, a table, a
+block quotation and a footnote. Those files are in `tests/fixtures/real_tools/`
 (the versions are in `TOOLS.txt` there); `tools/make_real_tool_fixtures.py` regenerates them and
 needs pandoc and LibreOffice, which the tests themselves do not.
 `python tools/make_example.py` regenerates the example files.
