@@ -43,7 +43,7 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 | `publishing_checker/notes.py` | How native footnotes/endnotes appear in compared text (1.6.0): `reference()` marks a note's place, `prefix()` starts its text paragraphs, both wrapped in U+200B (which `normalize` removes from all input, so typed text cannot imitate a note); `display()` shows them as plain brackets (used by `safe_text` and `_show`); `plain()` recognises a heading that carries a note. |
 | `publishing_checker/epub.py` | EPUB reader (1.7.0): mimetype, DRM (`encryption.xml`, font obfuscation allowed), container, package, spine of the default rendition; each XHTML document tokenized by `html.parser` (no DTD/entities) into paragraphs (`BLOCK` ends one, `INLINE` is read, `SKIP` is not text), charged to the shared `XMLBudget`. ERROR: invalid package, DRM, bad spine, encoding, MathML, hidden text (attribute or inline style). NOT_CHECKED: media/SVG, risky CSS (`CSS_RISK`), lists, `q`, ruby, unknown elements, `linear="no"` documents, extra renditions. |
 | `publishing_checker/normalize.py` | The documented text normalization (README section 5). |
-| `publishing_checker/typography.py` | Display only (1.7.1): `style_only()` says whether a changed paragraph differs only in quote marks, apostrophes, dashes or ellipses; `compare.py` sets `Finding.style_only`, and the report, overview and banner name it. Never makes texts equal. |
+| `publishing_checker/typography.py` | Display only (1.7.1): `style_only()` says whether a changed paragraph differs only in quote marks, apostrophes, dashes or ellipses; `compare.py` sets `Finding.style_only`, and the report, overview, banner and navigator name it (the navigator reads only the finding's message, never the quoted text). Never makes texts equal. |
 | `publishing_checker/manifest.py` | Manifest parsing and validation. |
 | `publishing_checker/findings.py` | Finding records and severities (ERROR, DIFFERENCE, NOTE). A NOTE of kind `NOT_CHECKED` ("Not checked", defined in `readers.py`) turns a PASS into PASS (LIMITED COVERAGE). |
 | `publishing_checker/compare.py`, `work_budget.py` | Paragraph alignment (exact DP up to 250,000 cells, banded beyond) and change descriptions, under a bounded diagnostic work budget. Similarity only chooses what to show; it never decides PASS. |
@@ -154,8 +154,8 @@ Windows: `py -3 -B -m unittest discover -s tests -t .` and `py -3 -B tools\gui_s
 
 Measured 2026-11-15 on Linux 6.18 (shared cloud machine):
 
-- Full suite, 383 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0), 3.11.18,
-  3.12.3 (Tk 8.6), 3.13.18 and 3.14.6 (Tk 9.0); 7-8 skips as before. 14 tests are new: 6 in
+- Full suite, 385 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0), 3.11.18,
+  3.12.3 (Tk 8.6), 3.13.18 and 3.14.6 (Tk 9.0); 7-8 skips as before. 16 tests are new: 8 in
   `tests/test_typography.py`, 8 in `tests/test_real_tools.py`. Making `style_only` always false,
   or true for any change, makes them fail.
 - Real-window self-test: 14/14 on Tk 8.6 and Tk 9.0. Screenshot of the banner with the curly-quote
@@ -236,7 +236,7 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (383 tests, 3-5 explained skips); the real-window self-test
+inside-the-ZIP message; the test suite (385 tests, 3-5 explained skips); the real-window self-test
 (14 items); the example EPUB (checklist 4b.7); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
 banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
 card, find, Copy report, text size, Help menu; save, cancel,

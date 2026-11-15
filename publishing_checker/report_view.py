@@ -16,12 +16,17 @@ from dataclasses import dataclass
 from .check import DIFFERENCES, INCOMPLETE, PASS, PASS_LIMITED, CheckResult
 from .findings import DIFFERENCE, ERROR, NOTE
 from .readers import NOT_CHECKED
+from . import typography
 
 SECTIONS = ("SUMMARY", "INPUTS CHECKED", "CHAPTER OVERVIEW", "ERRORS", "DIFFERENCES", "NOTES")
 FINDING_KINDS = {"E": "error", "D": "difference", "N": "note"}
 
 _RULE = re.compile(r"^(-{20,}|={20,})$")
 _FINDING = re.compile(r"^\[([EDN])(\d+)\] (.*)$")
+# The report's wording for a quote/dash-only difference (typography.STYLE_ONLY).
+_STYLE_ONLY = typography.STYLE_ONLY.split(" (", 1)[0]
+# A finding's message ends where its locations and quoted excerpts begin.
+_MESSAGE_END = re.compile(r" (?:Approved source|Manuscript|Expected|Actual|Approved copy): ")
 _OVERVIEW_ROW = re.compile(r"^  ( FM|\s*\d+)\. ")
 _OVERVIEW_STATUS = re.compile(r"\s+-\s+(text matches|no differences found \(check incomplete\)|!! .*)$")
 _CHAPTER_REF = re.compile(r"Chapter: (.*?) \(manifest entry (\d+)\)")
@@ -91,8 +96,11 @@ def outline(text: str) -> Outline:
         if ref:
             first_finding_for.setdefault(int(ref.group(2)), i + 1)
             chapter = ref.group(1).strip().strip('"')
-        findings.append(Entry(i + 1, FINDING_KINDS[m.group(1)], f"[{m.group(1)}{m.group(2)}] {m.group(3)}",
-                              chapter))
+        label = f"[{m.group(1)}{m.group(2)}] {m.group(3)}"
+        # Only the finding's own message counts, not the quoted manuscript text after it.
+        if "Approved paragraph differs in the manuscript. " + _STYLE_ONLY in _MESSAGE_END.split(block)[0]:
+            label += " (quotes/dashes only)"
+        findings.append(Entry(i + 1, FINDING_KINDS[m.group(1)], label, chapter))
     sections: list[Entry] = []
     chapters: list[Entry] = []
     found = _sections(lines)

@@ -78,6 +78,24 @@ class InTheReport(unittest.TestCase):
         # The chapter overview still parses as two chapters needing attention.
         self.assertEqual(len(outline(text).chapters), 2)
 
+    def test_navigator_label(self):
+        book = ("Chapter 1\n\nShe said, \u201cSeven lights.\u201d\n\nThe tide was in.\n\n"
+                "Chapter 2\n\nDo not sell it -- not for any price.\n\nKeep the lamp lit.\n")
+        result, text = self.check(book)
+        labels = sorted(entry.label for entry in outline(text).findings)
+        self.assertEqual(labels, ["[D1] Changed passage (quotes/dashes only)", "[D2] Changed passage"])
+
+    def test_navigator_label_ignores_manuscript_text(self):
+        # A manuscript paragraph that quotes the label's wording is not a label.
+        fake = "Approved paragraph differs in the manuscript. " + typography.STYLE_ONLY.split(" (")[0]
+        book = ("Chapter 1\n\nShe said, \"Seven lights.\"\n\nThe tide was out.\n\n" + fake + "\n\n"
+                "Chapter 2\n\nDo not sell it -- not for any price.\n\nKeep the lamp lit.\n")
+        result, text = self.check(book)
+        self.assertEqual(result.status, "DIFFERENCES")
+        self.assertEqual([f.kind for f in result.findings], ["Added passage"])
+        self.assertIn(fake, " ".join(line.strip() for line in text.splitlines()))
+        self.assertTrue(all("quotes/dashes" not in e.label for e in outline(text).findings))
+
     def test_mixed_changes_are_counted_separately(self):
         book = ("Chapter 1\n\nShe said, “Seven lights.”\n\nThe tide was in.\n\n"
                 "Chapter 2\n\nDo not sell it -- not for any price.\n\nKeep the lamp lit.\n")

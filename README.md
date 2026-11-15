@@ -239,7 +239,8 @@ often turn straight quotes into curly ones, `--` into a dash or `...` into an el
 still differences. But when a changed paragraph has exactly the same words and differs only in
 quote marks, apostrophes, dashes or ellipses, the report says so: the finding reads "Same words;
 only quote marks, apostrophes, dashes or ellipses differ", the summary counts such differences,
-and the chapter overview and the window's banner add "quotes/dashes only". A change to any word,
+and the chapter overview, the window's banner and its list of differences add "quotes/dashes
+only". A change to any word,
 or a punctuation mark added, removed or replaced by another kind (for example a dash replaced by a
 comma), gets no such label. The label is display only and never changes a result: make the
 approved files and the manuscript use the same style, then check again.
@@ -291,7 +292,7 @@ also kept for larger edits (see Security limits), and the report's scope line na
 ("unsupported file type"). Results for `.txt` and `.docx` files are unchanged.
 *Changed in 1.7.1:* results are unchanged. A difference that is only in quote marks, apostrophes,
 dashes or ellipses is labelled as such (section 5) in the finding, the summary, the chapter
-overview and the window's banner.
+overview, and the window's banner and list of differences.
 
 ### What a PASS proves, and what it does not
 

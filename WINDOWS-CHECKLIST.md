@@ -82,7 +82,7 @@ Enter. A Command Prompt opens in the program folder. Run:
 py -3 -B -m unittest discover -s tests -t .
 ```
 
-**2.2** Expected after about 10-30 seconds: `Ran 383 tests`, then `OK (skipped=N)` with N between
+**2.2** Expected after about 10-30 seconds: `Ran 385 tests`, then `OK (skipped=N)` with N between
 3 and 5 (usually 4). Copy the last 5 lines into the log. The expected skips on Windows are:
 
 - the test for a **missing** Tkinter (Tkinter is installed, so it does not apply);
@@ -158,7 +158,7 @@ Keep the window open for section 5.
 **4b.1** Click the second **Browse...** and choose `assembled_with_problems.txt` in
 `Documents\pc test`, then press **F5**. Expected: an **orange banner** "DIFFERENCES FOUND", with
 "4 differences (1 in a protected chapter; 1 quotes/dashes only)" and three **orange** chapter blocks. On the left:
-"Chapters (3, 3 with problems)" with crosses, and "Differences (4)" listing `[D1]` to `[D4]`.
+"Chapters (3, 3 with problems)" with crosses, and "Differences (4)" listing `[D1]` to `[D4]`; `[D2]` ends with "(quotes/dashes only)".
 
 **4b.2** Click `[D2] PROTECTED CHAPTER - Changed passage` on the left. Expected: the report scrolls
 so that `[D2]` is at the top, lightly highlighted. Its text says "Same words; only quote marks,
