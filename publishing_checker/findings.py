@@ -24,6 +24,9 @@ class Finding:
     # Manifest positions this finding concerns (0 = front matter); used for the
     # per-chapter overview in the report.
     chapter_numbers: list[int] = field(default_factory=list)
+    # A changed paragraph whose words are the same and whose quote marks,
+    # apostrophes, dashes or ellipses differ (typography.py). Display only.
+    style_only: bool = False
 
 
 @dataclass(frozen=True)

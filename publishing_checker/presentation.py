@@ -2,6 +2,8 @@
 
 import unicodedata
 
+from .notes import display
+
 
 def safe_text(value: str) -> str:
     """One visible line, with controls/formatting and separators spelled out.
@@ -9,6 +11,7 @@ def safe_text(value: str) -> str:
     Includes C0/C1, ESC/OSC/CSI, DEL, bidi overrides/isolates, and Unicode
     line/paragraph separators. Ordinary international text remains readable.
     """
+    value = display(value)   # note markers become plain "[footnote]" text
     return "".join(f"\\u{ord(ch):04X}" if unicodedata.category(ch) in
                    {"Cc", "Cf", "Cs", "Zl", "Zp"} else ch for ch in value)
 

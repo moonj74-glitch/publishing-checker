@@ -31,6 +31,8 @@ from tkinter import filedialog, messagebox  # noqa: E402
 from tkinter.scrolledtext import ScrolledText  # noqa: E402
 
 from publishing_checker import __version__, check, gui  # noqa: E402
+from tests.docx_builder import make_docx_with_notes, note_ref  # noqa: E402
+from tests.epub_builder import book_epub  # noqa: E402
 
 CHAPTERS = [("Chapter 1: Morning", ["Anna opened the shutters.", "The ferry was late again."]),
             ("Chapter 2: Été", ["« Bonjour », dit-il — à midi.", "She did not answer."])]
@@ -60,20 +62,25 @@ class Dialogs:
 
     def __init__(self):
         self.save_answer = ""
+        self.open_answers = ()
+        self.confirm_answer = True
         self.errors, self.infos, self.warnings, self.confirmations = [], [], [], []
 
     def install(self):
         self._saved = (filedialog.asksaveasfilename, messagebox.showerror,
-                       messagebox.showinfo, messagebox.showwarning, messagebox.askyesno)
+                       messagebox.showinfo, messagebox.showwarning, messagebox.askyesno,
+                       filedialog.askopenfilenames)
         filedialog.asksaveasfilename = lambda **kw: self.save_answer
+        filedialog.askopenfilenames = lambda **kw: self.open_answers
         messagebox.showerror = lambda title, msg, **kw: self.errors.append(msg)
         messagebox.showinfo = lambda title, msg, **kw: self.infos.append(msg)
         messagebox.showwarning = lambda title, msg, **kw: self.warnings.append(msg)
-        messagebox.askyesno = lambda title, msg, **kw: self.confirmations.append(msg) or True
+        messagebox.askyesno = lambda title, msg, **kw: self.confirmations.append(msg) or self.confirm_answer
 
     def restore(self):
         (filedialog.asksaveasfilename, messagebox.showerror,
-         messagebox.showinfo, messagebox.showwarning, messagebox.askyesno) = self._saved
+         messagebox.showinfo, messagebox.showwarning, messagebox.askyesno,
+         filedialog.askopenfilenames) = self._saved
 
 
 def new_window():
@@ -137,6 +144,7 @@ def t_invalid_then_valid(manifest, book, dialogs):
         win.manifest_var.set(manifest)
         run_and_wait(root, win)
         assert win.status_var.get().startswith("Result: PASS - supported text matches"), win.status_var.get()
+        assert win.banner_title_var.get().startswith("\u2713  PASS \u2014"), win.banner_title_var.get()
         assert str(win.save_button["state"]) == "normal"
         assert str(win.run_button["state"]) == "normal"
     finally:
@@ -257,6 +265,7 @@ def t_changed_after(manifest, book, dialogs):
             fh.write(b"\nAn added paragraph.\n")
         pump(root, lambda: win.status_var.get().startswith("Input files changed"), timeout=10)
         assert str(win.save_button["state"]) == "disabled"
+        assert win.banner_title_var.get().startswith("\u21bb  Out of date"), win.banner_title_var.get()
         with open(book, "wb") as fh:
             fh.write(original)
         run_and_wait(root, win)                        # rerun: current again
@@ -371,6 +380,194 @@ def t_close(manifest, book, dialogs):
         threading.excepthook = old_hook
 
 
+@item("Navigator, colour marks and comparison card are exact (emoji included)")
+def t_marks_and_navigator(manifest, book, dialogs):
+    folder = os.path.join(os.path.dirname(book), "marks \U0001F600 test")
+    os.makedirs(os.path.join(folder, "sources"))
+    approved = "Smile \U0001F600 at the ferry, said Anna \u2014 at noon."
+    write(os.path.join(folder, "sources", "one.txt"), approved + "\n\nThe end.\n")
+    write(os.path.join(folder, "m.json"), '{"manifest_version": 1, "sources_include_heading": false, '
+          '"chapters": [{"heading": "Chapter \U0001F600", "source": "sources/one.txt"}]}')
+    write(os.path.join(folder, "book.txt"), "Chapter \U0001F600\n\n" + approved.replace("noon", "dusk")
+          + "\n\nThe end.\n")
+    root, win = new_window()
+    try:
+        win.manifest_var.set(os.path.join(folder, "m.json"))
+        win.manuscript_var.set(os.path.join(folder, "book.txt"))
+        run_and_wait(root, win)
+        box = win.report_box
+        marked = {}
+        for tag in ("changed-expected", "changed-actual"):
+            ranges = box.tag_ranges(tag)
+            marked[tag] = [box.get(a, b) for a, b in zip(ranges[0::2], ranges[1::2])]
+        assert marked == {"changed-expected": ["[[noon]]"], "changed-actual": ["[[dusk]]"]}, marked
+        rows = {win.nav.item(i, "text"): i for g in win.nav.get_children("") for i in win.nav.get_children(g)}
+        target = [i for text, i in rows.items() if "[D1]" in text][0]
+        line = win.nav_lines[target]
+        box.see("1.0")
+        win.nav.selection_set(target)
+        root.update()
+        assert box.bbox(f"{line}.0") is not None, "finding not scrolled into view"
+        assert box.get(f"{line}.0", f"{line}.end").startswith("[D1] "), box.get(f"{line}.0", f"{line}.end")
+        assert win.compare_visible, "comparison card not shown"
+        for key, word in (("expected", "noon"), ("actual", "dusk")):
+            card = win.compare_texts[key]
+            ranges = card.tag_ranges("changed")
+            assert [card.get(a, b) for a, b in zip(ranges[0::2], ranges[1::2])] == [word], key
+            assert "\U0001F600" in card.get("1.0", "end"), "emoji lost in the card"
+        return (f"marks {marked['changed-expected'][0]} / {marked['changed-actual'][0]}, jump to line {line}, "
+                "card noon / dusk")
+    finally:
+        win.close()
+
+
+@item("Find, copy report and text size")
+def t_find_copy_zoom(manifest, book, dialogs):
+    root, win = new_window()
+    try:
+        win.manifest_var.set(manifest)
+        win.manuscript_var.set(book)
+        run_and_wait(root, win)
+        win.show_find()
+        expected = report_text(win).lower().count("sha-256")   # one per input file
+        win.find_var.set("sha-256")
+        root.update()
+        assert expected > 1 and win.find_count_var.get() == f"1 of {expected}", win.find_count_var.get()
+        win.find_step(1)
+        assert win.find_count_var.get() == f"2 of {expected}", win.find_count_var.get()
+        start, end = win.matches[1]
+        assert win.report_box.get(start, end) == "SHA-256"
+        win.hide_find()
+        root.clipboard_clear()
+        win.copy_report()
+        root.update()
+        copied = root.clipboard_get()
+        assert copied == report_text(win), "clipboard differs from the report"
+        before = str(win.report_box.cget("font"))
+        win.zoom(1)
+        assert str(win.report_box.cget("font")) != before, "text size did not change"
+        win.zoom(0)
+        return f"copied {len(copied)} characters"
+    finally:
+        win.close()
+
+
+@item("Manifest editor: new manifest, saved safely, then checked")
+def t_manifest_editor(manifest, book, dialogs):
+    folder = os.path.dirname(book)
+    sources = [os.path.join(folder, "sources", f"chapitre {n}.txt") for n in (2, 1)]
+    target = os.path.join(folder, "made – manifest.json")
+    root, win = new_window()
+    try:
+        win.manuscript_var.set(book)
+        win.open_manifest_editor(False)
+        editor = win.editor
+        dialogs.open_answers = tuple(sources)          # chosen out of order on purpose
+        editor.add_files()
+        root.update()
+        chapters = [(os.path.basename(c.source), c.heading) for c in editor.draft.chapters]
+        assert chapters == [("chapitre 1.txt", "Chapter 1: Morning"), ("chapitre 2.txt", "Chapter 2: Été")], chapters
+        with open(sources[0], "rb") as fh:
+            original = fh.read()
+        dialogs.errors.clear()
+        dialogs.save_answer = sources[0]                # a chapter file: must be refused
+        editor.save()
+        with open(sources[0], "rb") as fh:
+            assert fh.read() == original, "a chapter file was overwritten"
+        assert dialogs.errors, "no error for saving over a chapter file"
+        dialogs.confirm_answer = False                  # "not checked yet": nothing is saved
+        dialogs.save_answer = target
+        editor.save()
+        assert not os.path.exists(target), "saved without confirming suggested headings"
+        dialogs.confirm_answer = True
+        editor.save()
+        assert os.path.exists(target), "manifest not saved"
+        assert not editor.alive(), "editor still open"
+        assert win.manifest_var.get() == target, win.manifest_var.get()
+        run_and_wait(root, win)
+        assert win.status_var.get().startswith("Result: PASS"), win.status_var.get()
+        os.remove(target)
+        return "2 chapters ordered, headings suggested and confirmed, saved, PASS"
+    finally:
+        dialogs.confirm_answer = True
+        win.close()
+
+
+@item("Welcome screen, example button and book map")
+def t_welcome_and_map(manifest, book, dialogs):
+    root, win = new_window()
+    try:
+        assert "Welcome to Publishing Checker" in report_text(win), report_text(win)[:80]
+        example = [b for b in win.welcome_buttons if str(b.cget("text")) == "Try the example"][0]
+        example.invoke()                               # reads the program's example; changes nothing
+        assert os.path.basename(win.manuscript_var.get()) == "assembled_with_problems.txt"
+        run_and_wait(root, win)
+        assert win.map_visible, "book map not shown"
+        assert [e.status for e in win.map_entries] == ["attention"] * 3, [e.status for e in win.map_entries]
+        root.update()
+        x1, x2 = win.map_layout[2]
+        middle = (x1 + x2) // 2
+        win.book_map.event_generate("<Motion>", x=middle, y=8)
+        root.update()
+        assert "Chapter 3" in win.hint_var.get(), win.hint_var.get()
+        win.report_box.see("1.0")
+        win.book_map.event_generate("<Button-1>", x=middle, y=8)
+        root.update()
+        line = win.map_entries[2].line
+        box = win.report_box
+        assert box.bbox(f"{line}.0") is not None, "chapter 3 not scrolled into view"
+        assert box.get(f"{line}.0", f"{line}.end").startswith("[D3] "), box.get(f"{line}.0", f"{line}.end")
+        return f"3 chapter blocks; click jumped to line {line}"
+    finally:
+        win.close()
+
+
+@item("EPUB manuscript and a Word file with a footnote")
+def t_epub_and_footnote(manifest, book, dialogs):
+    folder = os.path.dirname(manifest)
+    epub_path = os.path.join(folder, "Le livre – été.epub")
+    book_epub(epub_path, CHAPTERS)
+    root, win = new_window()
+    try:
+        win.manifest_var.set(manifest)
+        win.manuscript_var.set(epub_path)
+        run_and_wait(root, win)
+        assert report_text(win).rstrip().endswith("RESULT: PASS"), report_text(win)[-200:]
+        assert win.map_visible and [e.status for e in win.map_entries] == ["ok"] * len(CHAPTERS), \
+            [e.status for e in win.map_entries]
+        # The same book as Word, with a changed footnote: the comparison card shows the note text.
+        notes_manifest = os.path.join(folder, "notes.json")
+        source = os.path.join(folder, "note source.docx")
+        heading, body = CHAPTERS[0]
+        ref = f'<w:p><w:r><w:t>{body[0]}</w:t></w:r>{note_ref(1)}</w:p>'
+        make_docx_with_notes(source, [heading, ref] + body[1:], footnotes={1: ["Harbour records, 1890."]})
+        write(notes_manifest, '{"manifest_version": 1, "sources_include_heading": true, "chapters": '
+              '[{"heading": "%s", "source": "note source.docx"}]}' % heading)
+        changed = os.path.join(folder, "note book.docx")
+        make_docx_with_notes(changed, [heading, ref.replace('w:id="1"', 'w:id="4"')] + body[1:],
+                             footnotes={4: ["Harbour records, 1891."]})
+        win.manifest_var.set(notes_manifest)
+        win.manuscript_var.set(changed)
+        run_and_wait(root, win)
+        text = report_text(win)
+        assert text.rstrip().endswith("RESULT: DIFFERENCES"), text[-200:]
+        assert "\\u200B" not in text and "\u200b" not in text, "invisible note mark shown"
+        items = [i for g in win.nav.get_children("") for i in win.nav.get_children(g)]
+        target = [i for i in items if "D1" in win.nav.item(i, "text")][0]
+        win.nav.selection_set(target)
+        root.update()
+        assert win.compare_visible, "comparison card not shown"
+        shown = [win.compare_texts[k].get("1.0", "end-1c") for k in ("expected", "actual")]
+        assert "[footnote text] Harbour records, 1890." in shown[0], shown
+        assert "[footnote text] Harbour records, 1891." in shown[1], shown
+        card = win.compare_texts["actual"]
+        ranges = card.tag_ranges("changed")
+        assert [card.get(a, b) for a, b in zip(ranges[0::2], ranges[1::2])] == ["1891"], "highlight"
+        return "EPUB passed; footnote change shown as [footnote text] in the card"
+    finally:
+        win.close()
+
+
 def main():
     print(f"Publishing Checker {__version__} - real window self-test")
     print(f"System: {platform.system()} {platform.release()} ({platform.version()}), "
@@ -384,7 +581,9 @@ def main():
     try:
         manifest, book = build(folder)
         for test in (t_window, t_invalid_then_valid, t_responsive, t_copy, t_save,
-                     t_changed_after, t_changed_during, t_paths_changed, t_close):
+                     t_changed_after, t_changed_during, t_paths_changed, t_close,
+                     t_marks_and_navigator, t_find_copy_zoom, t_manifest_editor,
+                     t_welcome_and_map, t_epub_and_footnote):
             test(manifest, book, dialogs)
     finally:
         dialogs.restore()

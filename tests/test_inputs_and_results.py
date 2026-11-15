@@ -62,8 +62,8 @@ class ResultWording(BookTestCase):
         self.assertEqual(self.check_txt(book_lines(), manifest).status, "PASS (LIMITED COVERAGE)")
 
     def test_ordinary_note_paragraphs_are_compared_normally(self):
-        # Notes typed as normal paragraphs are text like any other; only native
-        # Word footnotes/endnotes (separate note parts) stop the check.
+        # Notes typed as normal paragraphs are text like any other (native Word
+        # footnotes/endnotes are compared too since 1.6.0: tests/test_notes.py).
         chapters = [(CHAPTERS[0][0], CHAPTERS[0][1] + ["Notes", "1. See the harbour records, 1890."])] + CHAPTERS[1:]
         manifest = self.make_book(chapters)
         self.assertPass(self.check_txt(book_lines(chapters), manifest))
@@ -73,14 +73,14 @@ class ResultWording(BookTestCase):
         doc = self.write_docx("book.docx", book_lines(chapters))
         self.assertPass(run_check(manifest, doc))
 
-    def test_native_footnote_message_distinguishes_ordinary_notes(self):
+    def test_native_footnote_without_its_note_text_names_the_problem(self):
         manifest = self.make_book()
         lines = book_lines()
         lines[1] = f'<w:p><w:r><w:t>{lines[1]}</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>'
         result = run_check(manifest, self.write_docx("book.docx", lines))
         self.assertIncomplete(result, "Native footnotes/endnotes")
         message = [f for f in result.findings if f.kind == "Native footnotes/endnotes"][0].message
-        self.assertIn("Notes typed as ordinary paragraphs", message)
+        self.assertIn("refers to footnote 1, but the file has no footnote text with that number", message)
 
 
 class Fingerprints(BookTestCase):

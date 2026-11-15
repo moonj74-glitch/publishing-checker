@@ -70,9 +70,17 @@ class GuiDeliverySecurity(BookTestCase):
         self.assertEqual(window.current_inputs(), (attack, attack))
         self.assertEqual(window.manifest_display.get(), safe_text(attack))
         self.assertEqual(window.manuscript_display.get(), safe_text(attack))
-        for call in self.tk.Entry.call_args_list:
+        # Path fields may be classic or themed (ttk) entries; the window's only
+        # other entry is the find box. No entry may edit or show a raw path.
+        entries = self.tk.Entry.call_args_list + self.tk.ttk.Entry.call_args_list
+        displays = (window.manifest_display, window.manuscript_display)
+        path_entries = [c for c in entries if c.kwargs.get('textvariable') in displays]
+        self.assertEqual(len(path_entries), 2)
+        for call in path_entries:
             self.assertEqual(call.kwargs['state'], 'readonly')
-            self.assertIn(call.kwargs['textvariable'], (window.manifest_display, window.manuscript_display))
+        for call in entries:
+            self.assertNotIn(call.kwargs.get('textvariable'), (window.manifest_var, window.manuscript_var))
+            self.assertIn(call.kwargs.get('textvariable'), displays + (window.find_var,))
 
     def test_suggested_filename_never_contains_escapes_or_controls(self):
         for control in ('\u202e', '\u2066', '\x01', '\x85', '\u2028', '\u2029', '\ud800', '\\', '/'):

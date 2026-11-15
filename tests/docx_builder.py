@@ -66,3 +66,51 @@ def make_docx(path, blocks, styles_xml: str | None = DEFAULT_STYLES, *, doc_rels
             info = zipfile.ZipInfo(name, FIXED_TIME)
             info.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(info, data)
+
+
+# ---- native footnotes and endnotes ---------------------------------------
+OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+
+
+def note_ref(number, kind: str = "footnote") -> str:
+    """A run holding a native note reference, as Word writes it."""
+    return (f'<w:r><w:rPr><w:rStyle w:val="{kind.capitalize()}Reference"/></w:rPr>'
+            f'<w:{kind}Reference w:id="{number}"/></w:r>')
+
+
+def note_part(notes: dict, kind: str = "footnote", separators: bool = True) -> str:
+    """word/footnotes.xml or word/endnotes.xml. notes maps a number to a list of
+    paragraphs (plain text, or raw XML when the item starts with '<')."""
+    items = []
+    if separators:   # Word always writes these two special entries
+        items.append(f'<w:{kind} w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:{kind}>')
+        items.append(f'<w:{kind} w:type="continuationSeparator" w:id="0"><w:p><w:r>'
+                     f'<w:continuationSeparator/></w:r></w:p></w:{kind}>')
+    for number, paragraphs in notes.items():
+        body = []
+        for i, text in enumerate(paragraphs):
+            if text.startswith("<"):
+                body.append(text)
+                continue
+            mark = (f'<w:r><w:rPr><w:rStyle w:val="{kind.capitalize()}Reference"/></w:rPr><w:{kind}Ref/></w:r>'
+                    '<w:r><w:t xml:space="preserve"> </w:t></w:r>') if i == 0 else ""
+            body.append(f'<w:p>{mark}<w:r><w:t xml:space="preserve">{escape(text)}</w:t></w:r></w:p>')
+        items.append(f'<w:{kind} w:id="{number}">{"".join(body)}</w:{kind}>')
+    return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+            f'<w:{kind}s xmlns:w="{W_NS}">{"".join(items)}</w:{kind}s>')
+
+
+def make_docx_with_notes(path, blocks, footnotes: dict | None = None, endnotes: dict | None = None,
+                         *, footnotes_xml: str | None = None, endnotes_xml: str | None = None) -> None:
+    """A .docx whose document has footnote and/or endnote parts."""
+    rels = ['<Relationship Id="rId1" Type="' + OFFICE_REL + 'styles" Target="styles.xml"/>']
+    parts = {}
+    for kind, notes, raw in (("footnote", footnotes, footnotes_xml), ("endnote", endnotes, endnotes_xml)):
+        if notes is None and raw is None:
+            continue
+        rels.append(f'<Relationship Id="rId{len(rels) + 1}" Type="{OFFICE_REL}{kind}s" Target="{kind}s.xml"/>')
+        parts[f"word/{kind}s.xml"] = raw if raw is not None else note_part(notes, kind)
+    doc_rels = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                + "".join(rels) + "</Relationships>")
+    make_docx(path, blocks, doc_rels=doc_rels, extra_parts=parts)

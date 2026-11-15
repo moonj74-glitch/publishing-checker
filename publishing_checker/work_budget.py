@@ -5,7 +5,12 @@ from difflib import SequenceMatcher
 from functools import wraps
 from time import monotonic
 
-MAX_WORK = 60_000_000
+# Estimated cost units, not operations: matcher() charges cells x the longest paragraph length,
+# about 100 times the real work. Measured 2026-11-06 (Linux, 4 CPUs): a 160,000-word book of
+# 2,400 paragraphs and 800 footnotes, every footnote edited, charged 290 million units and took
+# 2.5 s with 13 MB; at 60 million it fell back to the whole-text comparison (first difference
+# only). Time stays bounded by MAX_SECONDS and memory by the per-call caps in matcher().
+MAX_WORK = 400_000_000
 MAX_MATCH_CELLS = 250_000
 MAX_FEATURE_CHARS = 20_000
 MAX_TOKENS = 8192

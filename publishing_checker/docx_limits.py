@@ -7,13 +7,19 @@ from .limits import ResourceLimit
 
 MAX_MEMBERS = 1024
 MAX_DIRECTORY = 2 * 1024 * 1024
-MAX_EXPANDED = 64 * 1024 * 1024
-MAX_XML_TOTAL = 16 * 1024 * 1024
-MAX_XML_NODES = 200_000
+# Declared sizes of all members. Only XML parts are ever decompressed, and they
+# have their own budgets below; pictures count here but are never expanded.
+MAX_EXPANDED = 1024 * 1024 * 1024
+# About 300 bytes of memory and 4 microseconds per parsed node: 1,000,000 nodes
+# is roughly 300 MB, enough for a 250,000-word book with ordinary formatting
+# (Word splits each paragraph into several formatted runs).
+MAX_XML_TOTAL = 64 * 1024 * 1024
+MAX_XML_NODES = 1_000_000
 MAX_XML_TEXT = 8_000_000
 MAX_XML_DEPTH = 64
 MAX_RELATIONSHIPS = 256
 MAX_RATIO = 200
+MAX_PART_BYTES = 48 * 1024 * 1024   # one XML part (the main text); styles and relationships are smaller
 
 
 def preflight(data: bytes) -> None:
@@ -73,7 +79,7 @@ class XMLBudget:
         info = zf.getinfo(part)
         limit = (256 * 1024 if part.endswith(".rels") else
                  2 * 1024 * 1024 if part.endswith("styles.xml") else
-                 12 * 1024 * 1024)
+                 MAX_PART_BYTES)
         if info.file_size > limit or self.bytes + info.file_size > MAX_XML_TOTAL:
             raise ResourceLimit("XML part or cumulative XML byte budget exceeded.")
         parser = ET.XMLParser(target=LimitedTree(self))

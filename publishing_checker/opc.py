@@ -9,7 +9,7 @@ REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships'
 OFFICE_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
 CONTENT_NS = 'http://schemas.openxmlformats.org/package/2006/content-types'
 MAIN_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'
-ROLES = {'officeDocument', 'styles', 'header', 'footer'}
+ROLES = {'officeDocument', 'styles', 'header', 'footer', 'footnotes', 'endnotes'}
 
 
 def relationships(root):

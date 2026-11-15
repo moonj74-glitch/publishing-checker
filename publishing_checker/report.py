@@ -22,12 +22,13 @@ HEADLINES = {
 NOT_CERTIFIED = ("A matching text does not certify formatting or layout, factual accuracy, that the "
                  "manifest lists the right source versions, or readiness for publication.")
 
-SCOPE = ("Scope: main-body text only - chapter headings, chapter order and the text of every "
-         "non-empty paragraph, compared exactly after normalizing only spacing/line wrapping, "
+SCOPE = ("Scope: main-body text and the text of native footnotes/endnotes - chapter headings, "
+         "chapter order, the text of every non-empty paragraph and each note's text and place, "
+         "compared exactly after normalizing only spacing/line wrapping, "
          "invisible soft hyphens and zero-width spaces, and Unicode composition (README section 5). "
          "Not checked: formatting and layout, empty paragraphs and page breaks, table layout, "
-         "images and any text inside them, headers/footers, comments, whether the manifest lists "
-         "the right files, or fitness for publication.")
+         "images and any text inside them, headers/footers, note numbering, comments, whether the "
+         "manifest lists the right files, or fitness for publication.")
 
 WIDTH = 78
 
@@ -57,7 +58,11 @@ def _overview(result: CheckResult, errors, diffs) -> list[str]:
             problems.append("MISSING (exact heading not found)")
         others = [f for f in mine if f.kind not in ("Missing chapter", "Wrong chapter order")]
         if others:
-            problems.append(f"{len(others)} difference{'s' if len(others) != 1 else ''}")
+            text = f"{len(others)} difference{'s' if len(others) != 1 else ''}"
+            style = sum(f.style_only for f in others)
+            if style:
+                text += " (quotes/dashes only)" if style == len(others) else f" ({style} quotes/dashes only)"
+            problems.append(text)
         if any(f.kind == "Wrong chapter order" for f in mine):
             problems.append("out of order")
         errs = [f for f in errors if n in f.chapter_numbers]
@@ -68,7 +73,10 @@ def _overview(result: CheckResult, errors, diffs) -> list[str]:
         else:
             status = "no differences found (check incomplete)" if incomplete else "text matches"
         mark = " [PROTECTED]" if protected else ""
-        lines += _wrap(f"{_num(n)} {label}{mark}  -  {status}", "  ")
+        row = _wrap(f"{_num(n)} {label}{mark}  -  {status}", "  ")
+        lines += row[:1]
+        if len(row) > 1:  # continuation lines sit under the chapter name
+            lines += _wrap(" ".join(part.strip() for part in row[1:]), "       ")
     return lines
 
 
@@ -104,6 +112,16 @@ def render(result: CheckResult) -> str:
     if result.compared:
         out.append(f"  Paragraphs compared: {result.expected_paragraphs} approved "
                    f"(including headings), {result.manuscript_paragraphs} in manuscript")
+    style = [f for f in diffs if f.style_only]
+    if style:
+        which = (f"All {len(style)} differences have the same words and differ" if len(style) == len(diffs) > 1
+                 else "The difference has the same words and differs" if len(diffs) == 1
+                 else f"{len(style)} of the {len(diffs)} differences "
+                      + ("has the same words and differs" if len(style) == 1 else "have the same words and differ"))
+        out += _wrap(f"{which} only in quote marks, apostrophes, dashes or "
+                     "ellipses (for example straight and curly quotes). Typesetting programs and Word's "
+                     "AutoFormat often change these automatically. They still count as differences: make "
+                     "the approved files and the manuscript use the same style, then check again.", "  ")
     if result.passed:
         out += _wrap("Every chapter heading, the chapter order and every non-empty paragraph of "
                      "supported text matched the approved sources after the documented normalization "

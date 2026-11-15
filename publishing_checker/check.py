@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
+from . import notes as note_text
 from .compare import Comparer, Unit, consistency_guard, excerpt, whole_text_check
 from .findings import DIFFERENCE, ERROR, Finding
 from .manifest import Manifest, load_manifest
@@ -156,7 +157,10 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
             fatal = True
             continue
         body = r.paragraphs
-        starts_with_heading = body[0].text == ch.heading
+        # A heading may carry a footnote/endnote; it is still recognised by its words,
+        # and its exact text (with the note's place) is what the manuscript must match.
+        starts_with_heading = note_text.plain(body[0].text) == ch.heading
+        heading_text = body[0].text if starts_with_heading and manifest.sources_include_heading else ch.heading
         if manifest.sources_include_heading and not starts_with_heading:
             result.findings.append(Finding(ERROR, "Source heading mismatch",
                 f'{ch.source}: the manifest says sources include their heading, but this file does not '
@@ -177,7 +181,8 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
                 protected=ch.protected, source=ch.source, chapter_numbers=[ch.number]))
             fatal = True
             continue
-        units.append(Unit(ch.number, label, ch.heading, ch.source, ch.protected, body))
+        units.append(Unit(ch.number, label, heading_text, ch.source, ch.protected, body))
+        headings.add(heading_text)
 
     if any(_same_file(manuscript_path, p) for p in manifest.input_paths()):
         result.findings.append(Finding(ERROR, "Invalid input",
