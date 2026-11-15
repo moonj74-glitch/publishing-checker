@@ -149,6 +149,63 @@ def feature_set(tmp: str, office: tuple) -> list[str]:
     return names
 
 
+ODF = ('<?xml version="1.0" encoding="UTF-8"?>\n<office:document '
+       'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
+       'xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+       'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
+       'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" '
+       'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
+       'xmlns:dc="http://purl.org/dc/elements/1.1/" office:version="1.3" '
+       'office:mimetype="application/vnd.oasis.opendocument.text">'
+       '{styles}<office:body><office:text>{changes}'
+       '<text:p>Chapter One</text:p><text:p>An ordinary paragraph.</text:p>{body}'
+       '</office:text></office:body></office:document>\n')
+CHANGE = ('<text:tracked-changes><text:changed-region text:id="c1"><text:{kind}><office:change-info>'
+          '<dc:creator>Editor</dc:creator><dc:date>2026-01-01T00:00:00</dc:date></office:change-info>'
+          '{deleted}</text:{kind}></text:changed-region></text:tracked-changes>')
+HIDDEN = ('<office:automatic-styles><style:style style:name="H" style:family="{family}">'
+          '<style:text-properties text:display="none"/></style:style></office:automatic-styles>')
+# Word features that must not pass silently, written by LibreOffice in its own Word markup.
+RISKS = {
+    "tracked-insertion": ("", CHANGE.format(kind="insertion", deleted=""),
+                          '<text:p>Before <text:change-start text:change-id="c1"/>inserted words'
+                          '<text:change-end text:change-id="c1"/> after.</text:p>'),
+    "tracked-deletion": ("", CHANGE.format(kind="deletion", deleted="<text:p>removed words</text:p>"),
+                         '<text:p>Before <text:change text:change-id="c1"/> after.</text:p>'),
+    "hidden-words": (HIDDEN.format(family="text"), "",
+                     '<text:p>Visible <text:span text:style-name="H">secret words</text:span> text.</text:p>'),
+    "hidden-paragraph": (HIDDEN.format(family="paragraph"), "",
+                         '<text:p text:style-name="H">A hidden paragraph.</text:p>'),
+    "text-box": ("", "", '<text:p>Anchor <draw:frame text:anchor-type="as-char" svg:width="5cm" '
+                         'svg:height="2cm"><draw:text-box><text:p>Boxed words</text:p></draw:text-box>'
+                         '</draw:frame> text.</text:p>'),
+    "comment": ("", "", '<text:p>Commented<office:annotation><dc:creator>Editor</dc:creator>'
+                        '<text:p>A comment.</text:p></office:annotation> text.</text:p>'),
+    "header": ('<office:automatic-styles><style:page-layout style:name="pm1"/></office:automatic-styles>'
+               '<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1">'
+               '<style:header><text:p>Running head text</text:p></style:header></style:master-page>'
+               '</office:master-styles>', "", "<text:p>Body text.</text:p>"),
+    "endnote": ("", "", '<text:p>Text with an endnote.<text:note text:id="n1" text:note-class="endnote">'
+                        '<text:note-citation>i</text:note-citation><text:note-body>'
+                        '<text:p>The endnote text.</text:p></text:note-body></text:note></text:p>'),
+}
+
+
+def risk_set(tmp: str, office: tuple) -> list[str]:
+    work = os.path.join(tmp, "risks")
+    os.makedirs(work)
+    target = os.path.join(OUT, "libreoffice-word")
+    os.makedirs(target, exist_ok=True)
+    names = []
+    for name, (styles, changes, body) in RISKS.items():
+        with open(os.path.join(work, name + ".fodt"), "w", encoding="utf-8") as f:
+            f.write(ODF.format(styles=styles, changes=changes, body=body))
+        run(*office, "docx:MS Word 2007 XML", name + ".fodt", cwd=work)
+        shutil.copyfile(os.path.join(work, name + ".docx"), os.path.join(target, name + ".docx"))
+        names.append(f"libreoffice-word/{name}.docx")
+    return names
+
+
 def run(*args: str, cwd: str) -> None:
     subprocess.run(args, cwd=cwd, check=True, stdout=subprocess.DEVNULL, timeout=300)
 
@@ -186,6 +243,7 @@ def main() -> int:
             shutil.copyfile(os.path.join(tmp, name), os.path.join(OUT, name))
         names += footnote_set(tmp, office)
         names += feature_set(tmp, office)
+        names += risk_set(tmp, office)
         # Calibre: its default EPUB (with the cover picture it generates) from pandoc's Word files.
         for source, target in (("pandoc.docx", "calibre.epub"),
                                (os.path.join("features", "features-pandoc.docx"), "features-calibre.epub")):

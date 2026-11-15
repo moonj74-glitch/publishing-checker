@@ -132,7 +132,10 @@ pull request and the release notes (it cannot be written into the commit it is b
    list numbers, and the check reports the header text as missing. Calibre 7.6's default EPUB
    passes with its generated cover picture named (PASS (LIMITED COVERAGE)); it writes bullets as
    text, numbered lists as lists, and footnotes as plain links. Calibre's EPUB 3 option crashed
-   (a Calibre bug), so only its default EPUB 2 output is covered.
+   (a Calibre bug), so only its default EPUB 2 output is covered. LibreOffice's own Word markup
+   for the risky features (`tests/fixtures/real_tools/libreoffice-word/`): tracked insertion and
+   deletion, hidden words, hidden paragraph and text box give ERROR; comment and header give PASS
+   (LIMITED COVERAGE); an endnote is compared and passes.
 
 ## Commands (repository folder)
 
@@ -157,9 +160,9 @@ Windows: `py -3 -B -m unittest discover -s tests -t .` and `py -3 -B tools\gui_s
 
 Measured 2026-11-15 on Linux 6.18 (shared cloud machine):
 
-- Full suite, 387 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0), 3.11.18,
-  3.12.3 (Tk 8.6), 3.13.18 and 3.14.6 (Tk 9.0); 7-8 skips as before. 18 tests are new: 8 in
-  `tests/test_typography.py`, 10 in `tests/test_real_tools.py`. Making `style_only` always false,
+- Full suite, 388 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0), 3.11.18,
+  3.12.3 (Tk 8.6), 3.13.18 and 3.14.6 (Tk 9.0); 7-8 skips as before. 19 tests are new: 8 in
+  `tests/test_typography.py`, 11 in `tests/test_real_tools.py`. Making `style_only` always false,
   or true for any change, makes them fail.
 - Real-window self-test: 14/14 on Tk 8.6 and Tk 9.0. Screenshot of the banner with the curly-quote
   file checked: fits on one line.
@@ -239,7 +242,7 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (387 tests, 3-5 explained skips); the real-window self-test
+inside-the-ZIP message; the test suite (388 tests, 3-5 explained skips); the real-window self-test
 (14 items); the example EPUB (checklist 4b.7); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
 banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
 card, find, Copy report, text size, Help menu; save, cancel,

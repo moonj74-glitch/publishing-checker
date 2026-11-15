@@ -471,8 +471,10 @@ notes parts, notes on headings, and every safety check inside note text), and EP
 order, markup, hidden text, DRM, pictures, style sheets, lists, broken packages and encodings),
 quote/dash-only labelling (never a PASS), and files made by real programs (version 1.7.1):
 Word files and EPUBs saved by pandoc 3.1.3, LibreOffice 24.2 and Calibre 7.6 from the example story, including
-real footnotes and a footnote changed after saving, and a chapter with lists, a picture, a table, a
-block quotation and a footnote. Those files are in `tests/fixtures/real_tools/`
+real footnotes and a footnote changed after saving, a chapter with lists, a picture, a table, a
+block quotation and a footnote, and Word files in which LibreOffice wrote a tracked insertion and
+deletion, hidden words, a hidden paragraph, a text box (each must give ERROR), a comment and a
+header (named as not checked) and an endnote (compared). Those files are in `tests/fixtures/real_tools/`
 (the versions are in `TOOLS.txt` there); `tools/make_real_tool_fixtures.py` regenerates them and
 needs pandoc, LibreOffice and Calibre, which the tests themselves do not.
 `python tools/make_example.py` regenerates the example files.
@@ -575,8 +577,10 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
   shown as missing + added. This affects only how differences are described, never PASS or FAIL.
 - The window notices edited input files by size and modification time every 2 seconds; saving
   always re-checks the exact SHA-256 fingerprints.
-- Word files and EPUBs from pandoc, LibreOffice and Calibre have been tried (sections 7 and 9);
-  files saved by Microsoft Word itself, and EPUBs from Vellum or Atticus, have not.
+- Word files and EPUBs from pandoc, LibreOffice and Calibre have been tried (sections 7 and 9),
+  including LibreOffice's Word markup for tracked changes, hidden text, text boxes, comments,
+  headers and endnotes; files saved by Microsoft Word itself, and EPUBs from Vellum or Atticus,
+  have not.
 - The window's visual appearance and the native file dialogs have not been visually verified.
   See "Verified on Windows" above for what has been checked.
 

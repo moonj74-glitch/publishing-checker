@@ -166,5 +166,41 @@ class CalibreFiles(unittest.TestCase):
         self.assertIn("The note text.", texts)
 
 
+class LibreOfficeWordFeatures(unittest.TestCase):
+    """Word features that must never pass silently, in LibreOffice 24.2's own Word markup
+    (RISKS in tools/make_real_tool_fixtures.py). Each file has "Chapter One",
+    "An ordinary paragraph." and one paragraph with the feature."""
+
+    CASES = {  # name: (findings, text read after the first two paragraphs, result of a check)
+        "tracked-insertion": ([("ERROR", "Tracked changes")], ["Before inserted words after."], "ERROR"),
+        "tracked-deletion": ([("ERROR", "Tracked changes")], ["Before after."], "ERROR"),
+        "hidden-words": ([("ERROR", "Hidden text")], ["Visible text."], "ERROR"),
+        "hidden-paragraph": ([("ERROR", "Hidden text")], [], "ERROR"),
+        "text-box": ([("ERROR", "Unsupported content"), ("NOTE", "Not checked")], ["Anchor text."], "ERROR"),
+        "comment": ([("NOTE", "Not checked")], ["Commented text."], "PASS (LIMITED COVERAGE)"),
+        "header": ([("NOTE", "Not checked")], ["Body text."], "PASS (LIMITED COVERAGE)"),
+        "endnote": ([("NOTE", "Document note")],
+                    ["Text with an endnote.[endnote]", "[endnote text] The endnote text."], "PASS"),
+    }
+
+    def test_each_feature(self):
+        for name, (findings, texts, status) in self.CASES.items():
+            with self.subTest(name=name):
+                path = fixture(f"libreoffice-word/{name}.docx")
+                read = readers.read_document(path, name)
+                self.assertEqual(sorted((f.severity, f.kind) for f in read.findings), findings)
+                shown = [note_text.display(p.text) for p in read.paragraphs]
+                self.assertEqual(shown, ["Chapter One", "An ordinary paragraph."] + texts)
+                # Checked as a manuscript against approved text equal to what was read.
+                with tempfile.TemporaryDirectory() as tmp:
+                    source = os.path.join(tmp, "chapter.docx")
+                    shutil.copyfile(path, source)
+                    with open(os.path.join(tmp, "manifest.json"), "w", encoding="utf-8") as f:
+                        f.write('{"manifest_version": 1, "sources_include_heading": true, "chapters": '
+                                '[{"heading": "Chapter One", "source": "chapter.docx"}]}')
+                    result = run_check(os.path.join(tmp, "manifest.json"), path)
+                self.assertEqual(result.status, status, render(result))
+
+
 if __name__ == "__main__":
     unittest.main()
