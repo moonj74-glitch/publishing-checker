@@ -1,4 +1,4 @@
-# Windows verification checklist (release candidate 1.7.0)
+# Windows verification checklist (release candidate 1.7.1)
 
 Use this checklist to verify one exact release candidate on a Windows PC before it is published.
 It takes about an hour. Everything uses **artificial files** (the example book and files made
@@ -36,11 +36,11 @@ Copy the output into the log. If it says `'py' is not recognized`, run the same 
 `python` instead of `py -3`, and use `python` instead of `py -3` in every later step.
 
 **0.3** Check the ZIP's fingerprint. In the same window run (if your browser renamed the file,
-for example to `publishing-checker-v1.7.0 (1).zip`, use that name):
+for example to `publishing-checker-v1.7.1 (1).zip`, use that name):
 
 ```
 cd /d "%USERPROFILE%\Downloads"
-certutil -hashfile publishing-checker-v1.7.0.zip SHA256
+certutil -hashfile publishing-checker-v1.7.1.zip SHA256
 ```
 
 Copy the long hexadecimal line into the log. It must equal the SHA-256 given with the release
@@ -48,7 +48,7 @@ candidate. **If it differs, stop: this is a different file.**
 
 **0.4** Extract it. In File Explorer, right-click the ZIP and choose **Extract All...**. Click
 **Browse...**, choose your **Documents** folder, click **Select Folder**, then **Extract**.
-In this checklist, **"the program folder"** is `Documents\publishing-checker-v1.7.0`: the folder
+In this checklist, **"the program folder"** is `Documents\publishing-checker-v1.7.1`: the folder
 that contains `README.md` and the two `.bat` files. (If you find a folder of the same name inside
 it, use the inner one.)
 
@@ -82,7 +82,7 @@ Enter. A Command Prompt opens in the program folder. Run:
 py -3 -B -m unittest discover -s tests -t .
 ```
 
-**2.2** Expected after about 10-30 seconds: `Ran 369 tests`, then `OK (skipped=N)` with N between
+**2.2** Expected after about 10-30 seconds: `Ran 380 tests`, then `OK (skipped=N)` with N between
 3 and 5 (usually 4). Copy the last 5 lines into the log. The expected skips on Windows are:
 
 - the test for a **missing** Tkinter (Tkinter is installed, so it does not apply);
@@ -104,7 +104,7 @@ runs (about 30 seconds); windows open and close by themselves.
 py -3 -B tools\gui_selftest.py
 ```
 
-**3.2** Expected: the first line says `real window self-test` for version 1.7.0, the next lines
+**3.2** Expected: the first line says `real window self-test` for version 1.7.1, the next lines
 name your Windows, Python and Tk versions and a test folder whose name has spaces and accented
 letters, then fourteen lines starting with `PASS`, and finally `14 passed, 0 failed.` Copy the whole
 output into the log.
@@ -115,7 +115,7 @@ and the window's appearance are checked by hand below.
 ## 4. The window: dialogs, clipboard and appearance
 
 **4.1** Double-click **`Start Publishing Checker.bat`** in the program folder. Expected: a window
-titled **Publishing Checker 1.7.0** (a black console window may stay behind it; leave it open).
+titled **Publishing Checker 1.7.1** (a black console window may stay behind it; leave it open).
 Below the file boxes a light banner says **Ready to check**, and the large box shows a welcome page
 with the program's icon (a page with a green tick), three numbered steps, and buttons **New
 manifest...**, **Try the example** and **How to check a book**; the left panel says "Chapters and
@@ -157,11 +157,12 @@ Keep the window open for section 5.
 
 **4b.1** Click the second **Browse...** and choose `assembled_with_problems.txt` in
 `Documents\pc test`, then press **F5**. Expected: an **orange banner** "DIFFERENCES FOUND", with
-"4 differences (1 in a protected chapter)" and three **orange** chapter blocks. On the left:
+"4 differences (1 in a protected chapter; 1 quotes/dashes only)" and three **orange** chapter blocks. On the left:
 "Chapters (3, 3 with problems)" with crosses, and "Differences (4)" listing `[D1]` to `[D4]`.
 
 **4b.2** Click `[D2] PROTECTED CHAPTER - Changed passage` on the left. Expected: the report scrolls
-so that `[D2]` is at the top, lightly highlighted. In its Expected line, `[[—]]` has a **green**
+so that `[D2]` is at the top, lightly highlighted. Its text says "Same words; only quote marks,
+apostrophes, dashes or ellipses differ" and "Still a difference". In its Expected line, `[[—]]` has a **green**
 background; in its Actual line, `[[-]]` has a **red** background. Above the report a **side-by-side
 card** appears: "Approved text (Expected)" with the long dash highlighted in green and "Manuscript
 (Actual)" with the short hyphen highlighted in red, in a larger font. Click `3. Chapter 3: The
@@ -187,7 +188,7 @@ Paste into Notepad (Ctrl+V): the whole report, from `PUBLISHING CHECKER REPORT` 
 
 **4b.6** Open each menu once (**File**, **Check**, **Help**) and note anything unclear. Click
 **Help > How to check a book**: a one-page guide opens; close it. Click **Help > About Publishing
-Checker**: it shows version 1.7.0. Click **Help > Try the example**: the boxes now show the program's
+Checker**: it shows version 1.7.1. Click **Help > Try the example**: the boxes now show the program's
 own `example` folder; press **F5**: DIFFERENCES with 4 findings. (Nothing in `example` is changed.)
 
 **4b.7** The e-book: with the second **Browse...** choose `Documents\pc test\assembled_clean.epub`
@@ -317,7 +318,7 @@ don't have to type its name):
 
 ```
 set "HERE=%CD%"
-cd /d "%USERPROFILE%\Documents\publishing-checker-v1.7.0"
+cd /d "%USERPROFILE%\Documents\publishing-checker-v1.7.1"
 py -3 -B -m publishing_checker "%HERE%\manifest.json" "%HERE%\assembled_clean.docx"
 echo Exit code %ERRORLEVEL%
 ```
@@ -344,7 +345,7 @@ robocopy "$env:USERPROFILE\Documents\pc test" "$long" /E /NFL /NDL /NJH
 somewhere else):
 
 ```
-cd "$env:USERPROFILE\Documents\publishing-checker-v1.7.0"
+cd "$env:USERPROFILE\Documents\publishing-checker-v1.7.1"
 py -3 -B -m publishing_checker "$long\manifest.json" "$long\assembled_clean.docx"; "Exit code $LASTEXITCODE"
 ```
 

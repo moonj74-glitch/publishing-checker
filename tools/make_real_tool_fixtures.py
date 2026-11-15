@@ -1,0 +1,139 @@
+"""Write the real-tool test files in tests/fixtures/real_tools/ (developer tool).
+
+The checker's other tests build Word and EPUB files by hand, imitating the
+markup of real programs. These files are made by real programs instead:
+pandoc and LibreOffice, from the artificial example story in example/sources.
+They are committed, so the tests need neither program; this script is only for
+regenerating them. It needs `pandoc` and LibreOffice (`soffice`) on the PATH,
+writes only into tests/fixtures/real_tools/ and a temporary folder, and never
+changes example/.
+
+    python3 -B tools/make_real_tool_fixtures.py
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from publishing_checker import readers  # noqa: E402
+
+EXAMPLE = os.path.join(ROOT, "example")
+OUT = os.path.join(ROOT, "tests", "fixtures", "real_tools")
+TITLE = "The Lighthouse Keeper"
+
+
+def book_markdown() -> str:
+    with open(os.path.join(EXAMPLE, "manifest.json"), encoding="utf-8") as f:
+        manifest = json.load(f)
+    parts = []
+    for ch in manifest["chapters"]:
+        read = readers.read_document(os.path.join(EXAMPLE, ch["source"]), ch["source"])
+        if read.paragraphs is None:
+            raise SystemExit(f"Could not read {ch['source']}")
+        parts.append("# " + ch["heading"])
+        parts += [p.text for p in read.paragraphs]
+    return "\n\n".join(parts) + "\n"
+
+
+FOOTNOTES = {  # (chapter index, paragraph index): artificial note text
+    (0, 2): "The Marigold was built in the harbor yard the year the lighthouse went dark.",
+    (2, 1): "Ellery Vance kept the harbor ledger for thirty-one years.",
+}
+
+
+def footnote_set(tmp: str, office: tuple) -> list[str]:
+    """Approved chapters as pandoc Word files with real footnotes, the whole book
+    re-saved by LibreOffice, and a manifest: the check should PASS."""
+    with open(os.path.join(EXAMPLE, "manifest.json"), encoding="utf-8") as f:
+        manifest = json.load(f)
+    work = os.path.join(tmp, "notes")
+    os.makedirs(work)
+    book, chapters = [], []
+    for c, ch in enumerate(manifest["chapters"]):
+        read = readers.read_document(os.path.join(EXAMPLE, ch["source"]), ch["source"])
+        paras, notes = [], []
+        for p, para in enumerate(read.paragraphs):
+            if (c, p) in FOOTNOTES:
+                paras.append(f"{para.text}[^n{c}{p}]")
+                notes.append(f"[^n{c}{p}]: {FOOTNOTES[(c, p)]}")
+            else:
+                paras.append(para.text)
+        name = f"chapter{c + 1:02}.docx"
+        with open(os.path.join(work, f"chapter{c + 1:02}.md"), "w", encoding="utf-8") as f:
+            f.write("\n\n".join(paras + notes) + "\n")
+        run("pandoc", "-f", "markdown-smart", f"chapter{c + 1:02}.md", "-o", name, cwd=work)
+        book += ["# " + ch["heading"]] + paras + notes
+        chapters.append({"heading": ch["heading"], "source": f"footnotes/{name}",
+                         "protected": ch["protected"]})
+    with open(os.path.join(work, "book.md"), "w", encoding="utf-8") as f:
+        f.write("\n\n".join(book) + "\n")
+    run("pandoc", "-f", "markdown-smart", "book.md", "-o", "book.docx", cwd=work)
+    run(*office, "odt", "book.docx", cwd=work)
+    run(*office, "docx:MS Word 2007 XML", "--outdir", "lo", "book.odt", cwd=work)
+    target = os.path.join(OUT, "footnotes")
+    os.makedirs(target, exist_ok=True)
+    for c in range(len(chapters)):
+        name = f"chapter{c + 1:02}.docx"
+        shutil.copyfile(os.path.join(work, name), os.path.join(target, name))
+    shutil.copyfile(os.path.join(work, "lo", "book.docx"), os.path.join(OUT, "libreoffice-footnotes.docx"))
+    with open(os.path.join(OUT, "footnotes-manifest.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump({"manifest_version": 1, "title": "The Lighthouse Keeper with footnotes (artificial)",
+                   "sources_include_heading": False, "chapters": chapters}, f, indent=2)
+        f.write("\n")
+    return [f"footnotes/chapter{c + 1:02}.docx" for c in range(len(chapters))] + [
+        "libreoffice-footnotes.docx", "footnotes-manifest.json"]
+
+
+def run(*args: str, cwd: str) -> None:
+    subprocess.run(args, cwd=cwd, check=True, stdout=subprocess.DEVNULL, timeout=300)
+
+
+def version(*args: str) -> str:
+    return subprocess.run(args, capture_output=True, text=True, check=True).stdout.splitlines()[0].strip()
+
+
+def main() -> int:
+    for tool in ("pandoc", "soffice"):
+        if not shutil.which(tool):
+            print(f"{tool} is not installed; nothing was written.")
+            return 2
+    os.makedirs(OUT, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        with open(os.path.join(tmp, "book.md"), "w", encoding="utf-8") as f:
+            f.write(book_markdown())
+        # Word files have no title metadata (pandoc would add a title paragraph);
+        # "-smart" keeps straight quotes as typed, plain "markdown" curls them.
+        run("pandoc", "-f", "markdown-smart", "book.md", "-o", "pandoc.docx", cwd=tmp)
+        run("pandoc", "-f", "markdown", "book.md", "-o", "pandoc-smart-quotes.docx", cwd=tmp)
+        epub = ("pandoc", "-f", "markdown-smart", "book.md", "--metadata", f"title={TITLE}")
+        run(*epub, "-t", "epub3", "-o", "pandoc-epub3-title-page.epub", cwd=tmp)
+        run(*epub, "-t", "epub2", "--epub-title-page=false", "-o", "pandoc-epub2.epub", cwd=tmp)
+        # LibreOffice: open pandoc's Word file, save it as LibreOffice's own Word file and EPUB.
+        profile = "file://" + os.path.join(tmp, "profile")
+        office = ("soffice", f"-env:UserInstallation={profile}", "--headless", "--convert-to")
+        run(*office, "odt", "pandoc.docx", cwd=tmp)
+        os.replace(os.path.join(tmp, "pandoc.odt"), os.path.join(tmp, "libreoffice.odt"))
+        run(*office, "docx:MS Word 2007 XML", "libreoffice.odt", cwd=tmp)
+        run(*office, "epub", "libreoffice.odt", cwd=tmp)
+        names = ["pandoc.docx", "pandoc-smart-quotes.docx", "pandoc-epub3-title-page.epub",
+                 "pandoc-epub2.epub", "libreoffice.docx", "libreoffice.epub"]
+        for name in names:
+            shutil.copyfile(os.path.join(tmp, name), os.path.join(OUT, name))
+        names += footnote_set(tmp, office)
+    with open(os.path.join(OUT, "TOOLS.txt"), "w", encoding="utf-8", newline="\n") as f:
+        f.write("Made by tools/make_real_tool_fixtures.py from the artificial example story with:\n"
+                f"  {version('pandoc', '--version')}\n  {version('soffice', '--version')}\n")
+    print(f"Wrote {len(names)} files to {OUT}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

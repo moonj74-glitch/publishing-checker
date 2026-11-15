@@ -256,9 +256,11 @@ def banner(result: CheckResult, seconds: float | None = None) -> tuple[str, str]
     if result.compared:
         parts.append(f"{_plural(result.expected_paragraphs, 'paragraph')} compared")
     protected = sum(1 for f in diffs if f.protected)
-    parts.append(_plural(len(diffs), "difference")
-                 + (f" ({protected} in {'a protected chapter' if protected == 1 else 'protected chapters'})"
-                    if protected else ""))
+    style = sum(1 for f in diffs if f.style_only)
+    detail = [f"{protected} in {'a protected chapter' if protected == 1 else 'protected chapters'}"] if protected else []
+    if style:
+        detail.append("all quotes/dashes only" if style == len(diffs) else f"{style} quotes/dashes only")
+    parts.append(_plural(len(diffs), "difference") + (f" ({'; '.join(detail)})" if detail else ""))
     parts.append(_plural(errors, "error"))
     if unchecked:
         parts.append(f"{unchecked} not checked (see Notes)")

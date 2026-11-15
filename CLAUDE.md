@@ -43,6 +43,7 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 | `publishing_checker/notes.py` | How native footnotes/endnotes appear in compared text (1.6.0): `reference()` marks a note's place, `prefix()` starts its text paragraphs, both wrapped in U+200B (which `normalize` removes from all input, so typed text cannot imitate a note); `display()` shows them as plain brackets (used by `safe_text` and `_show`); `plain()` recognises a heading that carries a note. |
 | `publishing_checker/epub.py` | EPUB reader (1.7.0): mimetype, DRM (`encryption.xml`, font obfuscation allowed), container, package, spine of the default rendition; each XHTML document tokenized by `html.parser` (no DTD/entities) into paragraphs (`BLOCK` ends one, `INLINE` is read, `SKIP` is not text), charged to the shared `XMLBudget`. ERROR: invalid package, DRM, bad spine, encoding, MathML, hidden text (attribute or inline style). NOT_CHECKED: media/SVG, risky CSS (`CSS_RISK`), lists, `q`, ruby, unknown elements, `linear="no"` documents, extra renditions. |
 | `publishing_checker/normalize.py` | The documented text normalization (README section 5). |
+| `publishing_checker/typography.py` | Display only (1.7.1): `style_only()` says whether a changed paragraph differs only in quote marks, apostrophes, dashes or ellipses; `compare.py` sets `Finding.style_only`, and the report, overview and banner name it. Never makes texts equal. |
 | `publishing_checker/manifest.py` | Manifest parsing and validation. |
 | `publishing_checker/findings.py` | Finding records and severities (ERROR, DIFFERENCE, NOTE). A NOTE of kind `NOT_CHECKED` ("Not checked", defined in `readers.py`) turns a PASS into PASS (LIMITED COVERAGE). |
 | `publishing_checker/compare.py`, `work_budget.py` | Paragraph alignment (exact DP up to 250,000 cells, banded beyond) and change descriptions, under a bounded diagnostic work budget. Similarity only chooses what to show; it never decides PASS. |
@@ -54,13 +55,14 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 | `publishing_checker/gui.py` | The window: worker thread + queue polled with `root.after`; timers cancelled on close; 2-second input watcher; saving re-checks SHA-256. Welcome page, banner, book map, navigator, colour marks, side-by-side comparison card, find, Copy report, text size, menu, shortcuts, DPI awareness on Windows, an icon drawn at 16-64 px. Test hooks: the first three `StringVar`s are manifest, manuscript, status; buttons "Run check" and "Save report..." get their commands through `configure`; exactly one `insert` per `show`. |
 | `publishing_checker/report_view.py` | Pure functions: navigator outline, colour marks, banner text, book-map layout (`book_map_layout`, `block_at`) and comparison excerpts (`excerpts`, `segments`) from a result/report; `tk_index` converts columns for Tk 8.6 (characters above U+FFFF count twice) and Tk 9. |
 | `publishing_checker/manifest_builder.py`, `manifest_editor.py` | Manifest editor logic (draft, validation in plain words, relative paths, heading suggestions) and its window. |
+| `tests/fixtures/real_tools/`, `tools/make_real_tool_fixtures.py` | Files made by pandoc 3.1.3 and LibreOffice 24.2 from the example story (Word, EPUB 2/3, curly quotes, real footnotes) and the developer tool that regenerates them (needs both programs; the tests do not). Read only by `tests/test_real_tools.py`. |
 | `tools/gui_selftest.py` | Drives the real window (14 items). `tools/benchmark.py` times and verifies. `tools/make_example.py` writes the whole example (the story text lives there) and derives the problem manuscript's four planted problems in code. |
 
 To recognise a new harmless Word element, add it to `METADATA_REASONS` **with its reason** and to
 the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KNOWN`,
 `GRID_KNOWN`). Never recognise by local name alone; compare full `{namespace}name` tags.
 
-## Status (2026-11-08)
+## Status (2026-11-15)
 
 | Version | Where | Notes |
 |---|---|---|
@@ -70,7 +72,8 @@ the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KN
 | 1.4.0 | PR #5 (commit `a1b9fe3`, ZIP SHA-256 `10e0995e...2e0c`) | Superseded candidate, never released. |
 | 1.5.0 | PR #5 from branch `claude/brave-wozniak-fl6puf` (ready for review, not merged) | 1.4.0 plus the rewritten example story, the welcome page, the book map, the side-by-side comparison card and a sharper icon. Release candidate, waiting for Windows verification. 2026-11-05: one window fix added (closing during a check left the progress bar's Tcl timer running; it printed "application has been destroyed"), so the candidate commit and its ZIP SHA-256 changed: rebuild the ZIP from the branch tip before Windows verification. 2026-11-06: candidate `66260e4` (BCC notes removed from CLAUDE.md), ZIP SHA-256 `ddf87fcf...7b5ef8`; superseded by 1.6.0. |
 | 1.6.0 | PR #5, same branch (`9b46c29`, ZIP SHA-256 `99c55d87...295a`) | 1.5.0 plus native footnote/endnote comparison, a larger diagnostic work cap (`4485bc0`, separate commit), and the comparison card's handling of changed text ending in `]`. Superseded by 1.7.0. |
-| **1.7.0** | PR #5, same branch (ready for review, not merged) | 1.6.0 plus EPUB checking (`7325158`): the finished e-book checked against the approved chapters, an EPUB edition in the example, a 14th self-test item; a note explaining a contents page in an EPUB's reading order (`2f1b84c`); the window guide's footnote/e-book tips, scrollbar and aligned table (`8ddf5f2`). Release candidate, waiting for Windows verification; rebuild the ZIP from the branch tip. |
+| 1.7.0 | PR #5, same branch | 1.6.0 plus EPUB checking (`7325158`): the finished e-book checked against the approved chapters, an EPUB edition in the example, a 14th self-test item; a note explaining a contents page in an EPUB's reading order (`2f1b84c`); the window guide's footnote/e-book tips, scrollbar and aligned table (`8ddf5f2`). Candidate `284c1dc`, ZIP SHA-256 `c68e68d5...44a5`; superseded by 1.7.1. |
+| **1.7.1** | PR #5, same branch (ready for review, not merged) | 1.7.0 plus files made by real programs (pandoc, LibreOffice) as test fixtures, and a display-only label for differences that are only quote marks, apostrophes, dashes or ellipses. Results unchanged. Release candidate, waiting for Windows verification; rebuild the ZIP from the branch tip. |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session
 type (HTTP 403), and publication must follow Windows verification of the exact candidate anyway.
@@ -117,6 +120,14 @@ pull request and the release notes (it cannot be written into the commit it is b
    added. EPUB notes are ordinary text, so a book whose Word sources use native notes differs from
    its EPUB (a note explains this). `example/assembled_clean.epub` passes.
 
+9. **1.7.1: real-tool files and the quote/dash label.** Word files and EPUBs saved by pandoc 3.1.3
+   and LibreOffice 24.2 from the example story read correctly (PASS; real LibreOffice footnotes
+   match pandoc's; an EPUB title page is reported as added front matter). Pandoc's default "smart
+   quotes" turned every straight quote curly: 8 correct differences that looked like edits. Now a
+   changed paragraph whose words are the same and whose quote/apostrophe/dash/ellipsis characters
+   differ says so in the finding, the summary, the chapter overview and the banner. Display only:
+   still DIFFERENCES, exit 1.
+
 ## Commands (repository folder)
 
 ```
@@ -135,6 +146,22 @@ then `uv python find 3.14`). Start the virtual display with `xvfb-run -a` in the
 test. Screenshots for visual review: `import -window root -crop WxH+X+Y out.png` (ImageMagick)
 inside the same `xvfb-run`; run such scratch scripts with `-B` so no `__pycache__` is left. On
 Windows: `py -3 -B -m unittest discover -s tests -t .` and `py -3 -B tools\gui_selftest.py`.
+
+## Evidence for 1.7.1 (Linux only)
+
+Measured 2026-11-15 on Linux 6.18 (shared cloud machine):
+
+- Full suite, 380 tests, `-W error::ResourceWarning`: OK on Python 3.10.20 (Tk 9.0), 3.11.18,
+  3.12.3 (Tk 8.6), 3.13.18 and 3.14.6 (Tk 9.0); 7-8 skips as before. 11 tests are new: 6 in
+  `tests/test_typography.py`, 5 in `tests/test_real_tools.py`. Making `style_only` always false,
+  or true for any change, makes them fail.
+- Real-window self-test: 14/14 on Tk 8.6 and Tk 9.0. Screenshot of the banner with the curly-quote
+  file checked: fits on one line.
+- Examples: clean `.docx` and `.epub` PASS; problems DIFFERENCES (exit 1), D2 (em dash to hyphen in
+  the protected chapter) now labelled quotes/dashes only. `tools/make_example.py` rewrote
+  `example/` byte for byte.
+- Benchmark: all seven scenarios CORRECT, same times as 1.7.0.
+- Not seen: Windows, files saved by Microsoft Word, EPUBs from Vellum/Atticus/Calibre.
 
 ## Evidence for 1.7.0 (Linux only)
 
@@ -206,7 +233,7 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (369 tests, 3-5 explained skips); the real-window self-test
+inside-the-ZIP message; the test suite (380 tests, 3-5 explained skips); the real-window self-test
 (14 items); the example EPUB (checklist 4b.7); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
 banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
 card, find, Copy report, text size, Help menu; save, cancel,
@@ -219,16 +246,18 @@ editor (add, order, headings, protected, problems, refusal over a chapter file, 
 question, save, edit, cancel). Then: merge, tag and release only with Jason's approval and the
 platform's permissions.
 
-## Later (not in 1.7.0)
+## Later (not in 1.7.1)
 
 - Other formats: `.doc`, `.rtf`, `.odt`, `.pdf`, Strict Open XML `.docx`.
 - EPUB: an option to leave out non-chapter pages (cover, copyright) without listing them as
-  approved text; matching EPUB note links with Word native notes; an EPUB produced by real tools
-  (Vellum, Atticus, Calibre, Word) has not been tried.
+  approved text; matching EPUB note links with Word native notes; EPUBs from pandoc and LibreOffice
+  have been tried (1.7.1), but not from Vellum, Atticus, Calibre or Word.
+- An explicit, manifest-level choice to treat quote/dash style as equal. Not done: it would let
+  a different text PASS, so it needs Jason's decision; 1.7.1 only labels such differences.
 - Header and footer text comparison (now named as not checked).
 - Remembering recent files would need a settings file; not done, because the program writes
   nothing unasked. Drag-and-drop needs a non-standard Tk extension.
-- Anything the Windows verification of 1.7.0 finds (for example unrecognised elements in files
+- Anything the Windows verification of 1.7.1 finds (for example unrecognised elements in files
   saved by real Word).
 
 ## Working rules for AI sessions

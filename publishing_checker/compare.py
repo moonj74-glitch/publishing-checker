@@ -14,7 +14,7 @@ from .work_budget import (bounded, charge, matcher, DetailLimit,
                           MAX_FEATURE_CHARS, MAX_TOKENS)
 
 from .findings import DIFFERENCE, ERROR, NOTE, Finding, Paragraph
-from . import notes
+from . import notes, typography
 
 EXCERPT = 160
 PAIR_THRESHOLD = 0.5      # similarity needed to show two paragraphs side by side as a change
@@ -538,9 +538,13 @@ class Comparer:
                 _, e, a = ev
                 changes = describe_changes(e.text, a.text)
                 ex, ac, _ = pinpoint(e.text, a.text, changes)
-                self.add(DIFFERENCE, "Changed passage", "Approved paragraph differs in the manuscript.", u,
+                style = typography.style_only(e.text, a.text)
+                message = "Approved paragraph differs in the manuscript."
+                if style:
+                    message += " " + typography.STYLE_ONLY
+                self.add(DIFFERENCE, "Changed passage", message, u,
                          source=f"{u.source_name}, {e.location}", manuscript=f"{self.name}, {a.location}",
-                         expected=ex, actual=ac, details=changes)
+                         expected=ex, actual=ac, details=changes, style_only=style)
                 i += 1
                 continue
             if ev[0] == "breaks":

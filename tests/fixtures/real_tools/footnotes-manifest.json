@@ -1,0 +1,22 @@
+{
+  "manifest_version": 1,
+  "title": "The Lighthouse Keeper with footnotes (artificial)",
+  "sources_include_heading": false,
+  "chapters": [
+    {
+      "heading": "Chapter 1: The Harbor",
+      "source": "footnotes/chapter01.docx",
+      "protected": false
+    },
+    {
+      "heading": "Chapter 2: The Letter",
+      "source": "footnotes/chapter02.docx",
+      "protected": true
+    },
+    {
+      "heading": "Chapter 3: The Return",
+      "source": "footnotes/chapter03.docx",
+      "protected": false
+    }
+  ]
+}

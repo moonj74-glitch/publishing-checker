@@ -59,7 +59,9 @@ RESULT: DIFFERENCES FOUND - the manuscript does not match the approved sources
 ...
 [D2] PROTECTED CHAPTER - Changed passage
     Chapter: "Chapter 2: The Letter" (manifest entry 2)
-    Approved paragraph differs in the manuscript.
+    Approved paragraph differs in the manuscript. Same words; only quote
+    marks, apostrophes, dashes or ellipses differ (for example straight and
+    curly quotes). Still a difference: punctuation is compared exactly.
     Approved source: sources/chapter02.txt, paragraph 4 (line 7)
     Manuscript: assembled_with_problems.txt, paragraph 22 (line 43)
     Expected: "…the lighthouse is yours. Do not sell it [[—]] not for any price.""
@@ -76,7 +78,8 @@ Near the top of every report, a **chapter overview** gives one line per chapter,
 ```
 CHAPTER OVERVIEW
     1. Chapter 1: The Harbor  -  !! 1 difference
-    2. Chapter 2: The Letter [PROTECTED]  -  !! 1 difference
+    2. Chapter 2: The Letter [PROTECTED]  -  !! 1 difference (quotes/dashes
+       only)
     3. Chapter 3: The Return  -  !! 1 difference, out of order
 ```
 
@@ -231,6 +234,16 @@ between non-empty paragraphs (joining or splitting paragraphs is reported). A pa
 approved text legitimately repeats (a refrain, a repeated line) is fine as long as the manuscript
 has it the same number of times in the same places; an extra copy is reported as a duplicate.
 
+**Quote and dash style** (version 1.7.1). Typesetting programs, e-book tools and Word's AutoFormat
+often turn straight quotes into curly ones, `--` into a dash or `...` into an ellipsis. These are
+still differences. But when a changed paragraph has exactly the same words and differs only in
+quote marks, apostrophes, dashes or ellipses, the report says so: the finding reads "Same words;
+only quote marks, apostrophes, dashes or ellipses differ", the summary counts such differences,
+and the chapter overview and the window's banner add "quotes/dashes only". A change to any word,
+or a punctuation mark added, removed or replaced by another kind (for example a dash replaced by a
+comma), gets no such label. The label is display only and never changes a result: make the
+approved files and the manuscript use the same style, then check again.
+
 ## 6. Results and exit codes
 
 | Result | Meaning | Exit code |
@@ -268,14 +281,17 @@ present and prepare checks, and decide nothing themselves.
 side-by-side comparison. The example is now a real short story ("The Lighthouse Keeper": Mara,
 Jonah, the harbor master Ellery Vance and her late grandfather Tobias); it has the same four
 planted problems, but its report quotes different paragraph and line numbers.
-*Changed in 1.7.0:* an `.epub` file can be checked (section 7); before, it gave `RESULT: ERROR`
-("unsupported file type"). Results for `.txt` and `.docx` files are unchanged.
 *Changed in 1.6.0:* a Word file with **native footnotes or endnotes** is now compared instead of
 giving `RESULT: ERROR`: it can give `RESULT: PASS`, `RESULT: DIFFERENCES` or another result like
 any other file. A note whose text is missing or unreadable, and the other cases listed under
 "Footnotes and endnotes" below, still give `RESULT: ERROR`. Files without notes give the same
 results as before. Exit statuses and the four result lines are unchanged. Detailed findings are
 also kept for larger edits (see Security limits), and the report's scope line names notes.
+*Changed in 1.7.0:* an `.epub` file can be checked (section 7); before, it gave `RESULT: ERROR`
+("unsupported file type"). Results for `.txt` and `.docx` files are unchanged.
+*Changed in 1.7.1:* results are unchanged. A difference that is only in quote marks, apostrophes,
+dashes or ellipses is labelled as such (section 5) in the finding, the summary, the chapter
+overview and the window's banner.
 
 ### What a PASS proves, and what it does not
 
@@ -397,6 +413,9 @@ reported as different, because the text differs.
   - Everything in the reading order counts, including the cover text, title, copyright, contents
     and "about the author" pages. List them in the approved text (the front matter file, or a
     chapter entry with its own heading), or the report lists them as added text.
+  - Tried with files made by real programs (version 1.7.1): pandoc 3.1.3 (EPUB 2 and EPUB 3)
+    and LibreOffice 24.2 (EPUB export) give the expected results; see `tests/test_real_tools.py`.
+    Vellum, Atticus, Calibre and Word's own e-book export have not been tried.
   - EPUB notes are links and ordinary text: the note number and the note text are compared where
     the book puts them. A book whose approved Word files use native footnotes is therefore
     reported as different from its EPUB, and the report says why.
@@ -444,7 +463,12 @@ one lowered to show it is enforced, and realistic long and illustrated books tha
 the window's banner, navigator and colour marks, the manifest editor's logic, and native
 footnotes and endnotes (renumbered, changed, missing, moved, reordered, typed imitations, broken
 notes parts, notes on headings, and every safety check inside note text), and EPUB files (reading
-order, markup, hidden text, DRM, pictures, style sheets, lists, broken packages and encodings).
+order, markup, hidden text, DRM, pictures, style sheets, lists, broken packages and encodings),
+quote/dash-only labelling (never a PASS), and files made by real programs (version 1.7.1):
+Word files and EPUBs saved by pandoc 3.1.3 and LibreOffice 24.2 from the example story, including
+real footnotes and a footnote changed after saving. Those files are in `tests/fixtures/real_tools/`
+(the versions are in `TOOLS.txt` there); `tools/make_real_tool_fixtures.py` regenerates them and
+needs pandoc and LibreOffice, which the tests themselves do not.
 `python tools/make_example.py` regenerates the example files.
 
 **Real-window test.** `py -3 -B tools\gui_selftest.py` (Windows) or `python3 -B tools/gui_selftest.py`
@@ -492,13 +516,13 @@ The expanded 110-test suite was also verified on Windows: 108 passed and the sam
 were skipped.
 
 These Windows results are for version 1.0.0. The automated tests of the 1.3.2 security revision
-were also run on Windows (see Security limits below). Versions 1.1.0 to 1.7.0 have **not yet been
+were also run on Windows (see Security limits below). Versions 1.1.0 to 1.7.1 have **not yet been
 verified on Windows by hand**: the launchers, the real window with its background check, the
 manifest editor, the native file dialogs, and Windows paths.
 
-For versions 1.5.0 to 1.7.0 the real window was tested on **Linux** with `tools/gui_selftest.py` on a virtual
+For versions 1.5.0 to 1.7.1 the real window was tested on **Linux** with `tools/gui_selftest.py` on a virtual
 display, with both Tk generations: Python 3.12.3 with Tk 8.6.14, and Python 3.14.6 with Tk 9.0.3
-(the Tk generation of current Windows Python installers). All items passed on both (14 in 1.7.0), and the
+(the Tk generation of current Windows Python installers). All items passed on both (14 in 1.7.0 and 1.7.1), and the
 longest pause of the window during a 3-second check was about 25 ms. This is evidence for the
 window logic, not for Windows.
 
@@ -545,6 +569,8 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
   shown as missing + added. This affects only how differences are described, never PASS or FAIL.
 - The window notices edited input files by size and modification time every 2 seconds; saving
   always re-checks the exact SHA-256 fingerprints.
+- Word files and EPUBs from pandoc and LibreOffice have been tried (section 7 and section 9); files
+  saved by Microsoft Word itself, and EPUBs from Vellum, Atticus or Calibre, have not.
 - The window's visual appearance and the native file dialogs have not been visually verified.
   See "Verified on Windows" above for what has been checked.
 
@@ -552,10 +578,11 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
 
 | Path | Purpose |
 |---|---|
-| `publishing_checker/` | The program: reading (`readers.py`, `opc.py`, `notes.py` for Word notes, `epub.py` for e-books), limits (`limits.py`, `docx_limits.py`, `work_budget.py`), the manifest (`manifest.py`), comparison (`compare.py`, `check.py`), the report (`report.py`, `presentation.py`), saving (`saving.py`, `safe_directory.py`, `windows_directory.py`), the command line (`cli.py`) and the window (`gui.py`, `report_view.py`, `manifest_editor.py`, `manifest_builder.py`). |
+| `publishing_checker/` | The program: reading (`readers.py`, `opc.py`, `notes.py` for Word notes, `epub.py` for e-books), limits (`limits.py`, `docx_limits.py`, `work_budget.py`), the manifest (`manifest.py`), comparison (`compare.py`, `check.py`, `typography.py` for the quote/dash label), the report (`report.py`, `presentation.py`), saving (`saving.py`, `safe_directory.py`, `windows_directory.py`), the command line (`cli.py`) and the window (`gui.py`, `report_view.py`, `manifest_editor.py`, `manifest_builder.py`). |
 | `example/` | Artificial example: manifest, approved sources, a clean manuscript (Word and EPUB) and a problem manuscript. |
 | `docs/window.png` | Screenshot of the window, shown in this README. |
-| `tests/` | Automated tests and tiny `.docx` and `.epub` builders for artificial test files. |
+| `tests/` | Automated tests and tiny `.docx` and `.epub` builders for artificial test files; `tests/fixtures/real_tools/` holds files made by pandoc and LibreOffice from the example story. |
+| `tools/make_real_tool_fixtures.py` | Regenerates `tests/fixtures/real_tools/` (needs pandoc and LibreOffice; developers only). |
 | `tools/make_example.py` | Regenerates the example `.docx` and `.epub` files. |
 | `tools/benchmark.py` | Times the check on artificial books (temporary folder only) and verifies the results. |
 | `tools/gui_selftest.py` | Drives the real window automatically (temporary folder only) and prints PASS/FAIL per item. |
