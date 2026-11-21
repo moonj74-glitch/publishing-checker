@@ -33,7 +33,7 @@ class RealToolFiles(unittest.TestCase):
         return result, render(result)
 
     def test_clean_files_pass_without_limits(self):
-        for name in ("pandoc.docx", "libreoffice.docx", "pandoc-epub2.epub", "libreoffice.epub"):
+        for name in ("pandoc.docx", "libreoffice.docx", "libreoffice.odt", "pandoc-epub2.epub", "libreoffice.epub"):
             with self.subTest(name=name):
                 result, text = self.check(fixture(name))
                 self.assertEqual(result.status, "PASS", text)
@@ -62,6 +62,11 @@ class RealToolFiles(unittest.TestCase):
         self.assertEqual(counts, ["footnotes/chapter01.docx: contains 1 footnote",
                                   "footnotes/chapter03.docx: contains 1 footnote",
                                   "libreoffice-footnotes.docx: contains 2 footnotes"])
+
+    def test_libreoffice_odt_footnotes_match_word_sources(self):
+        result, text = self.check(fixture("libreoffice-footnotes.odt"), fixture("footnotes-manifest.json"))
+        self.assertEqual(result.status, "PASS", text)
+        self.assertIn("libreoffice-footnotes.odt: contains 2 footnotes", text)
 
     def test_changed_word_in_a_real_footnote_is_found(self):
         with tempfile.TemporaryDirectory() as tmp:

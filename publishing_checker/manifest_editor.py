@@ -249,7 +249,7 @@ class ManifestEditor:
     def add_files(self) -> None:
         paths = self.app.filedialog.askopenfilenames(
             parent=self.win, title="Choose the approved chapter files",
-            filetypes=[("Word or text", "*.docx *.txt"), ("All files", "*.*")])
+            filetypes=[("Word, OpenDocument or text", "*.docx *.odt *.txt"), ("All files", "*.*")])
         if isinstance(paths, str):
             paths = self.app.root.tk.splitlist(paths)
         known = {os.path.normcase(os.path.abspath(c.source)) for c in self.draft.chapters}
@@ -307,7 +307,7 @@ class ManifestEditor:
     def pick_front(self) -> None:
         path = self.app.filedialog.askopenfilename(
             parent=self.win, title="Choose the approved front matter file",
-            filetypes=[("Word or text", "*.docx *.txt"), ("All files", "*.*")])
+            filetypes=[("Word, OpenDocument or text", "*.docx *.odt *.txt"), ("All files", "*.*")])
         if path:
             self.draft.front_matter = os.path.abspath(path)
             self.dirty = True

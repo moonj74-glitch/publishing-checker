@@ -85,13 +85,15 @@ def footnote_set(tmp: str, office: tuple) -> list[str]:
     for c in range(len(chapters)):
         name = f"chapter{c + 1:02}.docx"
         shutil.copyfile(os.path.join(work, name), os.path.join(target, name))
+    run(*office, "odt", "--outdir", "lo", os.path.join("lo", "book.docx"), cwd=work)
     shutil.copyfile(os.path.join(work, "lo", "book.docx"), os.path.join(OUT, "libreoffice-footnotes.docx"))
+    shutil.copyfile(os.path.join(work, "lo", "book.odt"), os.path.join(OUT, "libreoffice-footnotes.odt"))
     with open(os.path.join(OUT, "footnotes-manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"manifest_version": 1, "title": "The Lighthouse Keeper with footnotes (artificial)",
                    "sources_include_heading": False, "chapters": chapters}, f, indent=2)
         f.write("\n")
     return [f"footnotes/chapter{c + 1:02}.docx" for c in range(len(chapters))] + [
-        "libreoffice-footnotes.docx", "footnotes-manifest.json"]
+        "libreoffice-footnotes.docx", "libreoffice-footnotes.odt", "footnotes-manifest.json"]
 
 
 FEATURES = """# Chapter One
@@ -238,7 +240,7 @@ def main() -> int:
         run(*office, "docx:MS Word 2007 XML", "libreoffice.odt", cwd=tmp)
         run(*office, "epub", "libreoffice.odt", cwd=tmp)
         names = ["pandoc.docx", "pandoc-smart-quotes.docx", "pandoc-epub3-title-page.epub",
-                 "pandoc-epub2.epub", "libreoffice.docx", "libreoffice.epub"]
+                 "pandoc-epub2.epub", "libreoffice.odt", "libreoffice.docx", "libreoffice.epub"]
         for name in names:
             shutil.copyfile(os.path.join(tmp, name), os.path.join(OUT, name))
         names += footnote_set(tmp, office)

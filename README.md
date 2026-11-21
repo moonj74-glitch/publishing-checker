@@ -9,6 +9,8 @@ reports:
 - missing, added, changed, moved and duplicated paragraphs (with "expected" and "actual" excerpts);
 - changed, missing, added or moved Word footnotes and endnotes;
 - the same for the finished **e-book**: an EPUB is checked against the approved chapters too;
+- Word (`.docx`), LibreOffice (`.odt`) and plain text (`.txt`) files, in any mix: LibreOffice
+  footnotes compare equal with Word footnotes;
 - any change inside chapters you mark as **protected**;
 - inputs it cannot read completely (for example Word tracked changes), as an **ERROR**, never as a pass.
 
@@ -93,7 +95,7 @@ In the window you can select report text and copy it with **Ctrl+C**.
    chapter files in order: click **New...** next to the manifest box (the manifest editor, below).
    Only files listed in the manifest count as approved: the checker never guesses from file names,
    dates or words like "FINAL". (You can also write the manifest by hand: next section.)
-3. Choose the assembled manuscript with **Browse...** (a Word or text file, or the finished EPUB
+3. Choose the assembled manuscript with **Browse...** (a Word, LibreOffice or text file, or the finished EPUB
    e-book), click **Run check** (or press **F5**) and read the result. The window stays usable while it checks (a very long, heavily changed book can
    take a minute); if you change a file choice during a check, run it again before saving.
 4. To keep the report, click **Save report...** (**Ctrl+S**). It suggests a name next to the
@@ -293,6 +295,9 @@ also kept for larger edits (see Security limits), and the report's scope line na
 *Changed in 1.7.1:* results are unchanged. A difference that is only in quote marks, apostrophes,
 dashes or ellipses is labelled as such (section 5) in the finding, the summary, the chapter
 overview, and the window's banner and list of differences.
+*Changed in 1.8.0:* an `.odt` file (LibreOffice Writer) can be checked, as an approved chapter or as
+the manuscript (section 7); before, it gave `RESULT: ERROR` ("unsupported file type"). Results for
+`.txt`, `.docx` and `.epub` files are unchanged.
 
 ### What a PASS proves, and what it does not
 
@@ -424,7 +429,31 @@ reported as different, because the text differs.
   - EPUB notes are links and ordinary text: the note number and the note text are compared where
     the book puts them. A book whose approved Word files use native footnotes is therefore
     reported as different from its EPUB, and the report says why.
-- Not supported: `.doc`, `.rtf`, `.odt`, `.pdf`, "Strict Open XML" `.docx`.
+- **`.odt`** (version 1.8.0; OpenDocument text, as saved by LibreOffice Writer), as an approved
+  chapter file or as the assembled manuscript. Paragraphs, headings, links, fields (as last saved),
+  tables (row by row, cell by cell), sections, generated contents pages (as last generated), and
+  **footnotes and endnotes**, compared exactly like Word's (section 6), so an `.odt` book can be
+  checked against Word chapter files and the other way round. Tabs and line breaks count as spaces.
+  - **ERROR (cannot pass):** a damaged file or one that is not a text document, a password, a master
+    document (chapters in other files), tracked changes, linked sections or tables, frames, text
+    boxes and shapes with text (including picture captions), formulas (LibreOffice Math), fields
+    whose shown value is not stored in the file, repeated table rows or cells with text, hidden or
+    conditional text (hidden paragraphs, hidden sections, hidden character formatting, conditional
+    text, including hiding that comes from styles, inherited styles, the default style and
+    conditional styles), automatic list or heading numbering and bullets (also when a paragraph
+    style adds them), notes that cannot be read, and any text stored where the reader does not
+    look ("Omitted text").
+  - **Not checked** (PASS (LIMITED COVERAGE), named in the report): pictures, drawings, charts and
+    embedded objects (including any text in them); headers and footers with typed text or pictures
+    (page numbers alone are not reported); comments; ruby; elements it does not recognise.
+  - Unrecognised content is named, never ignored, exactly as for Word files.
+  - As for Word files, formatting is not checked: text coloured like the page, or covered by a
+    shape, counts as visible text, and line numbers in the margin are not compared.
+  - Tried with files made by LibreOffice 26.2 (version 1.8.0): the example story and the footnote
+    book saved as `.odt` give PASS; see `tests/test_real_tools.py`. LibreOffice's plain-text
+    import puts a whole `.txt` file into one paragraph with line breaks, so convert from Word or
+    type the chapters, not from a `.txt` file.
+- Not supported: `.doc`, `.rtf`, `.pdf`, flat `.fodt`, "Strict Open XML" `.docx`.
 
 ## 8. Saving reports safely
 
@@ -588,10 +617,10 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
 
 | Path | Purpose |
 |---|---|
-| `publishing_checker/` | The program: reading (`readers.py`, `opc.py`, `notes.py` for Word notes, `epub.py` for e-books), limits (`limits.py`, `docx_limits.py`, `work_budget.py`), the manifest (`manifest.py`), comparison (`compare.py`, `check.py`, `typography.py` for the quote/dash label), the report (`report.py`, `presentation.py`), saving (`saving.py`, `safe_directory.py`, `windows_directory.py`), the command line (`cli.py`) and the window (`gui.py`, `report_view.py`, `manifest_editor.py`, `manifest_builder.py`). |
+| `publishing_checker/` | The program: reading (`readers.py`, `opc.py`, `notes.py` for Word notes, `odt.py` for LibreOffice files, `epub.py` for e-books), limits (`limits.py`, `docx_limits.py`, `work_budget.py`), the manifest (`manifest.py`), comparison (`compare.py`, `check.py`, `typography.py` for the quote/dash label), the report (`report.py`, `presentation.py`), saving (`saving.py`, `safe_directory.py`, `windows_directory.py`), the command line (`cli.py`) and the window (`gui.py`, `report_view.py`, `manifest_editor.py`, `manifest_builder.py`). |
 | `example/` | Artificial example: manifest, approved sources, a clean manuscript (Word and EPUB) and a problem manuscript. |
 | `docs/window.png` | Screenshot of the window, shown in this README. |
-| `tests/` | Automated tests and tiny `.docx` and `.epub` builders for artificial test files; `tests/fixtures/real_tools/` holds files made by pandoc, LibreOffice and Calibre from the example story. |
+| `tests/` | Automated tests and tiny `.docx`, `.odt` and `.epub` builders for artificial test files; `tests/fixtures/real_tools/` holds files made by pandoc, LibreOffice and Calibre from the example story. |
 | `tools/make_real_tool_fixtures.py` | Regenerates `tests/fixtures/real_tools/` (needs pandoc, LibreOffice and Calibre; developers only). |
 | `tools/make_example.py` | Regenerates the example `.docx` and `.epub` files. |
 | `tools/benchmark.py` | Times the check on artificial books (temporary folder only) and verifies the results. |

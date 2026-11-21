@@ -23,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
                "after the documented normalization; LIMITED COVERAGE means the files also contain "
                "content that was not checked (listed in the report).")
     parser.add_argument("manifest", nargs="?", help="JSON manifest listing the approved chapter sources")
-    parser.add_argument("manuscript", nargs="?", help="assembled manuscript (.txt, .docx or .epub)")
+    parser.add_argument("manuscript", nargs="?", help="assembled manuscript (.txt, .docx, .odt or .epub)")
     parser.add_argument("--save-report", metavar="FILE.txt",
                         help="also save the report to this new .txt file (never replaces an existing file "
                              "unless --overwrite-report is given, and never replaces an input file)")

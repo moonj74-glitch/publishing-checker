@@ -25,7 +25,7 @@ from .findings import ERROR, NOTE, Finding, Paragraph
 from .normalize import normalize
 from . import notes as note_text
 
-SUPPORTED_EXTENSIONS = (".txt", ".docx", ".epub")
+SUPPORTED_EXTENSIONS = (".txt", ".docx", ".odt", ".epub")
 # Finding kind for content that is present in a file but outside what the
 # check compares (pictures, headers/footers, comments, symbol fonts). Any such
 # finding turns a PASS into "PASS (LIMITED COVERAGE)".
@@ -74,10 +74,10 @@ def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") 
 
     if ext not in SUPPORTED_EXTENSIONS:
         hint = ""
-        if ext in (".doc", ".rtf", ".odt", ".pdf", ".pages"):
+        if ext in (".doc", ".rtf", ".pdf", ".pages", ".fodt", ".ott"):
             hint = " Open it in Word and use Save As > Word Document (.docx) or Plain Text (.txt, UTF-8)."
         return fail(f"{display_name}: unsupported file type '{ext or '(none)'}'. "
-                    f"The checker reads .txt (UTF-8), .docx and .epub files.{hint}")
+                    f"The checker reads .txt (UTF-8), .docx, .odt and .epub files.{hint}")
     if not os.path.exists(path):
         return fail(f"{display_name}: file not found ({path}).")
     if not os.path.isfile(path):
@@ -91,6 +91,9 @@ def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") 
         elif ext == ".epub":
             from .epub import read_epub
             read_epub(data, display_name, result)
+        elif ext == ".odt":
+            from .odt import read_odt
+            read_odt(data, display_name, result)
         else:
             _read_docx(data, display_name, result)
         if result.paragraphs is not None:
