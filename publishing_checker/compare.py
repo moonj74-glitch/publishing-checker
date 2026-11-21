@@ -376,8 +376,10 @@ class Comparer:
         keys = {key(h): u for h, u in by_heading.items()}
         plain = {notes.plain(h): u for h, u in by_heading.items()}
         for p in self.actual:
+            if p.text in self.exp_counts:  # both notes below require this; skips the costly keys on a clean book
+                continue
             u = plain.get(notes.plain(p.text)) if notes.plain(p.text) != p.text else None
-            if u is not None and p.text != u.heading and p.text not in self.exp_counts:
+            if u is not None and p.text != u.heading:
                 self.near_miss.setdefault(u.number, p)
                 self.add(NOTE, "Heading with a note",
                          f"Manuscript {p.location} is the heading of {u.label}, but its footnote or endnote "
@@ -390,7 +392,7 @@ class Comparer:
                                   "that on, or remove the note from the heading."])
                 continue
             u = keys.get(key(p.text))
-            if u is not None and p.text != u.heading and p.text not in self.exp_counts:
+            if u is not None and p.text != u.heading:
                 self.near_miss.setdefault(u.number, p)
                 self.add(NOTE, "Possible altered heading",
                          f"Manuscript {p.location} looks like the heading of {u.label} but is not "
