@@ -46,6 +46,36 @@ class StyleOnly(unittest.TestCase):
                 self.assertFalse(typography.style_only(expected, actual))
 
 
+class StraightForCurly(unittest.TestCase):
+    """Jason's rule (1.8.0): curly quotes are the house style; straight ones where the approved
+    text is curly are a typography mismatch, still a difference."""
+
+    def test_straight_quotes_for_curly_are_flagged(self):
+        pairs = [
+            ("“Seven lights,” she said.", '"Seven lights," she said.'),
+            ("Mara’s lamp", "Mara's lamp"),
+            ("‘Keep it,’ he wrote.", "'Keep it,' he wrote."),
+            ("“Seven lights,” she said.", "“Seven lights,\" she said."),       # one mark only
+            ("“Do not sell it—not ever.”", '"Do not sell it - not ever."'),   # a dash differs too
+        ]
+        for expected, actual in pairs:
+            with self.subTest(expected=expected):
+                self.assertTrue(typography.straight_for_curly(expected, actual))
+
+    def test_other_differences_are_not_flagged(self):
+        pairs = [
+            ('"Seven lights," she said.', "“Seven lights,” she said."),     # curly for straight
+            ("“Seven lights,” she said.", "“Seven lights,” she said."),     # identical
+            ("“Seven lights,” she said.", '"Eight lights," she said.'),     # a word too
+            ("“Seven lights,” she said.", "Seven lights, she said."),       # quotes removed
+            ("Do not sell it—not ever.", "Do not sell it - not ever."),     # dash only
+            ("And then…", "And then..."),                                   # ellipsis only
+        ]
+        for expected, actual in pairs:
+            with self.subTest(expected=expected, actual=actual):
+                self.assertFalse(typography.straight_for_curly(expected, actual))
+
+
 class InTheReport(unittest.TestCase):
     MANIFEST = ('{"manifest_version": 1, "sources_include_heading": false, "chapters": ['
                 '{"heading": "Chapter 1", "source": "one.txt"},'
@@ -115,6 +145,37 @@ class InTheReport(unittest.TestCase):
         self.assertNotIn("quotes/dashes only", text)
         self.assertNotIn("Same words", text)
         self.assertNotIn("quotes/dashes", banner(result)[1])
+
+    def test_straight_quotes_where_approved_is_curly_are_a_typography_mismatch(self):
+        self.ONE = "She said, “Seven lights.” It was Mara’s lamp.\n\nThe tide was out.\n"
+        book = ("Chapter 1\n\nShe said, \"Seven lights.\" It was Mara's lamp.\n\nThe tide was out.\n\n"
+                "Chapter 2\n\n" + self.TWO)
+        result, text = self.check(book)
+        self.assertEqual(result.status, "DIFFERENCES")                  # never accepted as equal
+        self.assertEqual(result.exit_code, 1)
+        [finding] = result.findings
+        self.assertTrue(finding.style_only)
+        self.assertIn(typography.QUOTE_MISMATCH, finding.message)
+        self.assertIn("Typography mismatch", text)
+        # The original text is preserved: the curly and the straight marks are both shown as written.
+        self.assertIn("“", finding.expected)
+        self.assertIn("’", finding.expected)
+        self.assertNotIn("“", finding.actual)
+        self.assertIn('"', finding.actual)
+        self.assertIn("(quotes/dashes only)", text)                    # the existing label is kept
+
+    def test_curly_where_approved_is_straight_is_not_called_a_mismatch(self):
+        book = ("Chapter 1\n\nShe said, “Seven lights.”\n\nThe tide was out.\n\n"
+                "Chapter 2\n\n" + self.TWO)
+        result, text = self.check(book)
+        self.assertEqual(result.status, "DIFFERENCES")
+        self.assertNotIn("Typography mismatch", text)
+
+    def test_identical_curly_text_passes(self):
+        self.ONE = "She said, “Seven lights.” It was Mara’s lamp.\n\nThe tide was out.\n"
+        result, text = self.check("Chapter 1\n\n" + self.ONE + "\nChapter 2\n\n" + self.TWO)
+        self.assertEqual(result.status, "PASS", text)
+        self.assertNotIn("Typography mismatch", text)
 
     def test_identical_text_still_passes(self):
         book = "Chapter 1\n\n" + self.ONE + "\nChapter 2\n\n" + self.TWO

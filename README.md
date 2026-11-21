@@ -247,6 +247,14 @@ or a punctuation mark added, removed or replaced by another kind (for example a 
 comma), gets no such label. The label is display only and never changes a result: make the
 approved files and the manuscript use the same style, then check again.
 
+**Curly quotes are the house style** (version 1.8.0, Jason's decision). Curly and straight
+quotation marks are never treated as equal. When the approved text has curly quotation marks (or
+curly apostrophes) and the manuscript has straight ones in their place, the finding also says
+"Typography mismatch: straight quotation marks where the approved text has curly ones", and both
+texts are shown exactly as written. It is still a difference (`RESULT: DIFFERENCES`, exit 1).
+Curly marks in the manuscript where the approved text is straight get only the "quotes/dashes
+only" label.
+
 ## 6. Results and exit codes
 
 | Result | Meaning | Exit code |

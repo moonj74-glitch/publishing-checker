@@ -44,7 +44,7 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 | `publishing_checker/epub.py` | EPUB reader (1.7.0): mimetype, DRM (`encryption.xml`, font obfuscation allowed), container, package, spine of the default rendition; each XHTML document tokenized by `html.parser` (no DTD/entities) into paragraphs (`BLOCK` ends one, `INLINE` is read, `SKIP` is not text), charged to the shared `XMLBudget`. ERROR: invalid package, DRM, bad spine, encoding, MathML, hidden text (attribute or inline style). NOT_CHECKED: media/SVG, risky CSS (`CSS_RISK`), lists, `q`, ruby, unknown elements, `linear="no"` documents, extra renditions. |
 | `publishing_checker/odt.py` | OpenDocument text reader (1.8.0), built like the DOCX reader: package checks (mimetype, master document, password, one `office:text`); every body element is read (`block`, `inline_child`), skipped because it holds no visible text (`MARKERS`, `DECLARATIONS`), reported (ERROR or NOT_CHECKED) or recorded as unrecognised; `missed()` is the "Omitted text" backstop over every text node and tail not read and not inside a reported element (`accounted`). `_Styles` resolves `text:display` hiding and `style:list-style-name` numbering through automatic, common and default styles, parents and `style:map` conditions. Notes use `notes.py` and `readers._with_note_marks`, so `.odt` and `.docx` notes compare equal. |
 | `publishing_checker/normalize.py` | The documented text normalization (README section 5). |
-| `publishing_checker/typography.py` | Display only (1.7.1): `style_only()` says whether a changed paragraph differs only in quote marks, apostrophes, dashes or ellipses; `compare.py` sets `Finding.style_only`, and the report, overview, banner and navigator name it (the navigator reads only the finding's message, never the quoted text). Never makes texts equal. |
+| `publishing_checker/typography.py` | Display only (1.7.1): `style_only()` says whether a changed paragraph differs only in quote marks, apostrophes, dashes or ellipses; `compare.py` sets `Finding.style_only`, and the report, overview, banner and navigator name it (the navigator reads only the finding's message, never the quoted text). Never makes texts equal. 1.8.0 (Jason's rule, curly quotes are the house style): `straight_for_curly()` adds `QUOTE_MISMATCH` to the message when a curly quotation mark or apostrophe of the approved text is straight in the manuscript. |
 | `publishing_checker/manifest.py` | Manifest parsing and validation. |
 | `publishing_checker/findings.py` | Finding records and severities (ERROR, DIFFERENCE, NOTE). A NOTE of kind `NOT_CHECKED` ("Not checked", defined in `readers.py`) turns a PASS into PASS (LIMITED COVERAGE). |
 | `publishing_checker/compare.py`, `work_budget.py` | Paragraph alignment (exact DP up to 250,000 cells, banded beyond) and change descriptions, under a bounded diagnostic work budget. Similarity only chooses what to show; it never decides PASS. |
@@ -188,6 +188,8 @@ local 1.8.0 commit:
 - `test_closing_during_a_check` failed twice on the busy PC (Windows cannot delete a file the
   still-running check had open; the test slept a fixed 0.8 s). It now waits for the check thread
   to end; test-only change, 5/5 passes afterwards.
+- Curly-quote rule (later commit, same day): 409 tests OK (4 skips) on Python 3.15.2; examples
+  unchanged. The new tests fail when the flag never fires and when it fires for any quote change.
 - Not run: the hand checks in `WINDOWS-CHECKLIST.md`, Linux, Tk 8.6.
 
 ## Evidence for 1.7.1 on Windows (automated only)
@@ -284,7 +286,7 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (404 tests, 3-5 explained skips); the real-window self-test
+inside-the-ZIP message; the test suite (409 tests, 3-5 explained skips); the real-window self-test
 (14 items); the example EPUB (checklist 4b.7); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
 banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
 card, find, Copy report, text size, Help menu; save, cancel,
@@ -304,8 +306,8 @@ platform's permissions.
 - EPUB: an option to leave out non-chapter pages (cover, copyright) without listing them as
   approved text; matching EPUB note links with Word native notes; EPUBs from pandoc, LibreOffice
   and Calibre have been tried (1.7.1), but not from Vellum, Atticus or Word.
-- An explicit, manifest-level choice to treat quote/dash style as equal. Not done: it would let
-  a different text PASS, so it needs Jason's decision; 1.7.1 only labels such differences.
+- (Decided 2026-11-21, Jason: "Curly quotes." Quote styles are never made equal; straight marks
+  where the approved text is curly are flagged as a typography mismatch. Not an open question.)
 - Header and footer text comparison (now named as not checked).
 - Remembering recent files would need a settings file; not done, because the program writes
   nothing unasked. Drag-and-drop needs a non-standard Tk extension.

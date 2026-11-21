@@ -544,6 +544,8 @@ class Comparer:
                 message = "Approved paragraph differs in the manuscript."
                 if style:
                     message += " " + typography.STYLE_ONLY
+                    if typography.straight_for_curly(e.text, a.text):
+                        message += " " + typography.QUOTE_MISMATCH
                 self.add(DIFFERENCE, "Changed passage", message, u,
                          source=f"{u.source_name}, {e.location}", manuscript=f"{self.name}, {a.location}",
                          expected=ex, actual=ac, details=changes, style_only=style)

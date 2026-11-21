@@ -27,6 +27,15 @@ STYLE_ONLY = ("Same words; only quote marks, apostrophes, dashes or ellipses dif
               "compared exactly.")
 
 
+# Jason's rule (1.8.0): curly quotes are the house style. Where the approved text has a curly
+# quotation mark and the manuscript a straight one, the finding says so. Display only.
+CURLY = set("‘’“”")
+STRAIGHT = set("'\"")
+QUOTE_MISMATCH = ("Typography mismatch: straight quotation marks where the approved text has curly "
+                  "ones. Both texts are shown exactly as written.")
+_NOT_QUOTES = {k: v for k, v in _FOLD.items() if v != "'" and v != '"'}
+
+
 def fold(text: str) -> str:
     """The text with quote, dash and ellipsis styles made uniform."""
     return _DASH.sub("-", _DOTS.sub("...", text.translate(_FOLD)))
@@ -35,3 +44,13 @@ def fold(text: str) -> str:
 def style_only(expected: str, actual: str) -> bool:
     """True when two different texts become equal once typographic style is ignored."""
     return expected != actual and fold(expected) == fold(actual)
+
+
+def straight_for_curly(expected: str, actual: str) -> bool:
+    """True for a style-only difference in which a curly quotation mark of the approved text
+    is a straight one in the manuscript (whatever else differs in dashes or ellipses)."""
+    if not style_only(expected, actual):
+        return False
+    # With dashes and ellipses made uniform, the texts differ only in quote characters, one for one.
+    e, a = (_DASH.sub("-", _DOTS.sub("...", t.translate(_NOT_QUOTES))) for t in (expected, actual))
+    return len(e) == len(a) and any(x in CURLY and y in STRAIGHT for x, y in zip(e, a))
