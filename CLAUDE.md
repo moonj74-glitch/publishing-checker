@@ -185,6 +185,9 @@ local 1.8.0 commit:
 - The `.odt` tests fail when each safety feature is switched off one at a time (backstop, style
   hiding, text boxes, heading numbering, tracked changes, conditional styles, formulas); checked
   with a throwaway script, not kept in the repository.
+- `test_closing_during_a_check` failed twice on the busy PC (Windows cannot delete a file the
+  still-running check had open; the test slept a fixed 0.8 s). It now waits for the check thread
+  to end; test-only change, 5/5 passes afterwards.
 - Not run: the hand checks in `WINDOWS-CHECKLIST.md`, Linux, Tk 8.6.
 
 ## Evidence for 1.7.1 on Windows (automated only)

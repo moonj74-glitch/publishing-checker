@@ -350,7 +350,8 @@ class GuiLogic(BookTestCase):
             # ...including the progress bar's own Tcl timer (1.5.0 printed "application has been destroyed").
             self.tk.ttk.Progressbar.return_value.stop.assert_called()
             inserts = self.box.insert.call_count
-            time.sleep(0.8)                           # the worker finishes after the close
+            for worker in [t for t in threading.enumerate() if t.name == "publishing-check"]:
+                worker.join(30)                       # the worker finishes after the close (not a fixed sleep: busy PCs are slow)
             self.finish()
         self.assertEqual(self.box.insert.call_count, inserts)   # its result was discarded
         self.assertEqual(self.pending, [])
