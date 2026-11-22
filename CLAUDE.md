@@ -203,8 +203,9 @@ local 1.8.0 commit:
   new tests in `tests/test_epub_leave_out.py` plus `test_epub`, `test_manifest_builder` and
   `test_inputs`, 64 tests OK on Python 3.15.2. Seven safety rules switched off one at a time in a
   throwaway copy (chapter-text guard, unknown name, NOT_CHECKED note, same page twice, hidden text
-  in a left-out page, ambiguous name, duplicate entry): the new tests caught all seven. The full
-  suite (419 tests), the self-test and the ZIP were not run or rebuilt for this commit.
+  in a left-out page, ambiguous name, duplicate entry): the new tests caught all seven. Then, on
+  `6527b4e` (2026-11-22): full suite 419 tests OK (4 skips) on Python 3.15.2 and 3.12.16. Not run
+  for it: Python 3.14, the self-test (opens real windows), the benchmark; ZIP not rebuilt.
 - Not run: the hand checks in `WINDOWS-CHECKLIST.md`, Linux, Tk 8.6.
 
 ## Evidence for 1.7.1 on Windows (automated only)
