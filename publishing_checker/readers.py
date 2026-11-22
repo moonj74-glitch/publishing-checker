@@ -53,6 +53,7 @@ class ReadResult:
     findings: list[Finding] = field(default_factory=list)
     sha256: str = ""   # fingerprint of exactly the bytes that were parsed ("" if not read)
     size: int = -1
+    left_out: list = field(default_factory=list)   # EPUB pages left out: (file name, paragraphs)
 
 
 def fingerprint(path: str) -> str:
@@ -63,7 +64,8 @@ def fingerprint(path: str) -> str:
         return ""
 
 
-def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") -> ReadResult:
+def read_document(path: str, display_name: str, txt_breaks: str = "blank_line",
+                  epub_leave_out=()) -> ReadResult:
     """Read a supported file. Unsupported or unreadable files give an ERROR."""
     result = ReadResult(path, display_name, None)
     ext = os.path.splitext(path)[1].lower()
@@ -90,7 +92,7 @@ def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") 
             _read_txt(data, display_name, txt_breaks, result)
         elif ext == ".epub":
             from .epub import read_epub
-            read_epub(data, display_name, result)
+            read_epub(data, display_name, result, epub_leave_out)
         elif ext == ".odt":
             from .odt import read_odt
             read_odt(data, display_name, result)

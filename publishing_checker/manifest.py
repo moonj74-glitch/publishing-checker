@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .findings import ERROR, Finding
 from .normalize import normalize
@@ -12,7 +12,8 @@ from .readers import TXT_BREAK_MODES
 from .limits import bounded_read, ResourceLimit, MAX_MANIFEST_BYTES, MAX_CHAPTERS
 
 TOP_KEYS = {"manifest_version", "title", "sources_include_heading", "txt_paragraph_breaks",
-            "front_matter_source", "chapters"}
+            "front_matter_source", "epub_leave_out", "chapters"}
+MAX_LEAVE_OUT = 200
 CHAPTER_KEYS = {"heading", "source", "protected"}
 
 
@@ -36,6 +37,8 @@ class Manifest:
     chapters: list[ChapterSpec]
     sha256: str = ""   # fingerprint of the manifest bytes that were parsed
     size: int = -1
+    # EPUB pages (spine documents) the manuscript may contain without comparing them.
+    epub_leave_out: list[str] = field(default_factory=list)
 
     def input_paths(self) -> list[str]:
         paths = [self.path] + [c.path for c in self.chapters]
@@ -143,6 +146,21 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
         else:
             front_path = _resolve(base, front_rel)
 
+    leave_out = data.get("epub_leave_out", [])
+    if not isinstance(leave_out, list) or not all(isinstance(x, str) and x.strip() for x in leave_out):
+        err('"epub_leave_out" must be a list of e-book page file names, for example ["cover.xhtml"].')
+        leave_out = []
+    elif len(leave_out) > MAX_LEAVE_OUT:
+        err(f'"epub_leave_out" can list at most {MAX_LEAVE_OUT} pages.')
+        leave_out = []
+    else:
+        for page in leave_out:
+            if any(ord(c) < 32 for c in page):
+                err(f'"epub_leave_out" contains a hidden control character in "{page!r}".')
+            elif leave_out.count(page) > 1:
+                err(f'"epub_leave_out" lists "{page}" more than once. Keep only one.')
+                break
+
     chapters_raw = data.get("chapters")
     chapters: list[ChapterSpec] = []
     if not isinstance(chapters_raw, list) or not chapters_raw:
@@ -201,4 +219,4 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
     if errors:
         return None, errors
     return Manifest(os.path.abspath(path), title, include, breaks, front_rel, front_path, chapters,
-                    digest, len(raw)), errors
+                    digest, len(raw), list(leave_out)), errors

@@ -38,6 +38,7 @@ class Draft:
     txt_paragraph_breaks: str = "blank_line"
     front_matter: str = ""      # absolute path, or "" for none
     chapters: list[ChapterDraft] = field(default_factory=list)
+    epub_leave_out: list[str] = field(default_factory=list)   # kept as written; edited in the file
 
     def input_paths(self) -> list[str]:
         return [c.source for c in self.chapters] + ([self.front_matter] if self.front_matter else [])
@@ -50,7 +51,8 @@ def load_draft(path: str) -> tuple[Draft | None, list[str]]:
         return None, [f.message for f in findings] or ["The manifest could not be read."]
     draft = Draft(manifest.title, manifest.sources_include_heading, manifest.txt_paragraph_breaks,
                   manifest.front_matter_path or "",
-                  [ChapterDraft(c.path, c.heading, c.protected) for c in manifest.chapters])
+                  [ChapterDraft(c.path, c.heading, c.protected) for c in manifest.chapters],
+                  list(manifest.epub_leave_out))
     return draft, []
 
 
@@ -116,6 +118,8 @@ def to_json(draft: Draft, manifest_path: str) -> str:
         data["txt_paragraph_breaks"] = draft.txt_paragraph_breaks
     if draft.front_matter:
         data["front_matter_source"] = _relative(draft.front_matter, folder)
+    if draft.epub_leave_out:
+        data["epub_leave_out"] = list(draft.epub_leave_out)
     data["chapters"] = [{"heading": normalize(c.heading), "source": _relative(c.source, folder),
                          "protected": bool(c.protected)} for c in draft.chapters]
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"

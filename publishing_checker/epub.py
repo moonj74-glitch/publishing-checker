@@ -230,8 +230,10 @@ class _Document(HTMLParser):
         self.flush()
 
 
-def read_epub(data: bytes, name: str, result) -> None:
-    """Fill result.paragraphs (or add ERROR findings) for an EPUB's bytes."""
+def read_epub(data: bytes, name: str, result, leave_out=()) -> None:
+    """Fill result.paragraphs (or add ERROR findings) for an EPUB's bytes.
+    leave_out: the manifest's "epub_leave_out" page names; those spine documents are read and
+    checked like any other (hidden text, DRM, budgets) but their text is not compared."""
     from .docx_limits import XMLBudget, preflight
 
     def error(kind: str, message: str, excerpt: str = "") -> None:
@@ -250,7 +252,8 @@ def read_epub(data: bytes, name: str, result) -> None:
         import io
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             budget = XMLBudget(zf)
-            paragraphs, counts, unknown, hidden, nonlinear = _read_package(zf, budget, name)
+            paragraphs, counts, unknown, hidden, nonlinear, left, wrong = _read_package(
+                zf, budget, name, leave_out)
     except zipfile.BadZipFile:
         error("Unreadable input", "is not a valid EPUB file (not a ZIP package). It may be damaged.")
         return
@@ -263,6 +266,15 @@ def read_epub(data: bytes, name: str, result) -> None:
         error("Unreadable input", f"could not be read as an EPUB ({type(exc).__name__}: {exc}).")
         return
 
+    for message in wrong:
+        result.findings.append(Finding(ERROR, "Manifest problem", f'"epub_leave_out": {message}',
+                                       source=name))
+    if left:
+        pages = ", ".join(f"{page} ({sum(len(p.text.split()) for p in paras)} words)" for page, paras in left)
+        uncovered(f"has {len(left)} page(s) left out as the manifest's \"epub_leave_out\" says: {pages}. "
+                  "They were read and checked for hidden or unreadable content, but their text was not "
+                  "compared.")
+    result.left_out = left
     if hidden:
         error("Hidden text", f"contains {len(hidden)} piece(s) of hidden text (the hidden attribute, or "
               "a style such as display:none). Hidden text is not visible to readers, so this file "
@@ -309,7 +321,27 @@ def read_epub(data: bytes, name: str, result) -> None:
     result.paragraphs = paragraphs
 
 
-def _read_package(zf: zipfile.ZipFile, budget, name: str):
+def _match_leave_out(leave_out, members, base):
+    """Map each listed page to exactly one spine document; return (chosen members, problems)."""
+    chosen, problems, by_member = set(), [], {}
+    for page in leave_out:
+        hits = [m for m in members
+                if page in (m, posixpath.relpath(m, base) if base else m, posixpath.basename(m))]
+        if not hits:
+            problems.append(f'"{page}" is not a page in this e-book\'s reading order. Check the spelling '
+                            "(letter case counts) or remove it from the list.")
+        elif len(hits) > 1:
+            problems.append(f'"{page}" matches more than one page ({", ".join(hits)}). Write the full '
+                            "path of the one to leave out.")
+        elif hits[0] in by_member:
+            problems.append(f'"{page}" and "{by_member[hits[0]]}" name the same page. Keep only one.')
+        else:
+            by_member[hits[0]] = page
+            chosen.add(hits[0])
+    return chosen, problems
+
+
+def _read_package(zf: zipfile.ZipFile, budget, name: str, leave_out=()):
     names = budget.names
     if "mimetype" not in names:
         raise EpubProblem("it has no mimetype file, so it is not an EPUB")
@@ -368,6 +400,7 @@ def _read_package(zf: zipfile.ZipFile, budget, name: str):
             if CSS_RISK.search(text):
                 counts["css_risk"] = 1
     seen = set()
+    spine = []
     for ref in refs:
         idref = ref.get("idref")
         if idref not in items:
@@ -382,13 +415,20 @@ def _read_package(zf: zipfile.ZipFile, budget, name: str):
                               f"{media or '(none)'}, which is not supported")
         if member not in names:
             raise EpubProblem(f"its reading order refers to {member}, which is missing from the file")
-        linear = ref.get("linear", "yes") != "no"
+        spine.append((member, ref.get("linear", "yes") != "no"))
+    chosen, wrong = _match_leave_out(leave_out, [m for m, _ in spine], base)
+    left = []
+    for member, linear in spine:
         text = _decode(_read_member(budget, zf, member), member)
-        target = paragraphs if linear else []
+        target = paragraphs if linear and member not in chosen else []
         doc = _Document(budget, posixpath.basename(member), target, counts, unknown)
         doc.feed(text)
         doc.close()
         hidden.extend(doc.hidden_text)
-        if not linear and target:
+        if member in chosen:
+            left.append((posixpath.basename(member), target))
+        elif not linear and target:
             nonlinear += 1
-    return paragraphs, counts, unknown, hidden, nonlinear
+    if counts.get("toc"):   # a left-out contents page does not repeat headings in the compared text
+        counts["toc"] = [t for t in counts["toc"] if t not in {page for page, _ in left}]
+    return paragraphs, counts, unknown, hidden, nonlinear, left, wrong

@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 
 from . import notes as note_text
 from .compare import Comparer, Unit, consistency_guard, excerpt, whole_text_check
-from .findings import DIFFERENCE, ERROR, Finding
+from .findings import DIFFERENCE, ERROR, NOTE, Finding
 from .manifest import Manifest, load_manifest
 from .readers import NOT_CHECKED, fingerprint, read_document
 from .limits import InputBudget, ResourceLimit
@@ -121,8 +121,8 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
 
     budget = InputBudget(bytes=manifest.size)
 
-    def read_input(path, display, mode):
-        r = read_document(path, display, mode)
+    def read_input(path, display, mode, leave_out=()):
+        r = read_document(path, display, mode, leave_out)
         budget.add(r.size, r.paragraphs)
         return r
 
@@ -191,8 +191,18 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
         fatal = True
 
     name = os.path.basename(manuscript_path)
-    m = read_input(manuscript_path, name, manifest.txt_paragraph_breaks)
+    m = read_input(manuscript_path, name, manifest.txt_paragraph_breaks, manifest.epub_leave_out)
     _record(result, "Manuscript", manuscript_path, name, m.size, m.sha256)
+    if manifest.epub_leave_out and not manuscript_path.lower().endswith(".epub"):
+        m.findings.append(Finding(NOTE, "Document note", 'The manifest lists e-book pages to leave out '
+            '("epub_leave_out"). The manuscript is not an EPUB, so nothing was left out.', source=name))
+    approved = {p.text for u in units[1:] for p in u.body}
+    for page, paras in m.left_out:   # a left-out page must not hold approved chapter text
+        hit = next((p.text for p in paras if p.text in approved), None)
+        if hit is not None:
+            m.findings.append(Finding(ERROR, "Manifest problem", f'"epub_leave_out": the left-out page '
+                f"{page} contains approved chapter text. A page with chapter text cannot be left out.",
+                source=name, actual=excerpt(hit)))
     for f in m.findings:  # readers label the file as a source; this one is the manuscript
         f.manuscript, f.source = f.source, ""
     result.findings += m.findings

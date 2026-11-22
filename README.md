@@ -177,6 +177,7 @@ in a JSON file a single backslash `\` starts a special code, so `"sources\chapte
 | `chapters` | yes | The chapters **in the expected order**. Each has `heading` (the exact heading paragraph as it appears in the manuscript), `source` (the approved file) and optional `protected` (`true`/`false`, default `false`). |
 | `title` | no | Shown in the report. |
 | `front_matter_source` | no | An approved file with the text that comes **before the first chapter heading** (title page, dedication, contents page…). Without it, any text before the first heading is reported as added text. A contents page may list the exact chapter headings; this works when the manuscript begins with exactly the approved front matter (otherwise the check stops with an ERROR, because chapter starts would be ambiguous). |
+| `epub_leave_out` | no | E-book pages (file names in the EPUB) whose text is not compared, such as `["cover.xhtml", "copyright.xhtml"]`. Matched exactly; see section 7. The result is then at best PASS (LIMITED COVERAGE). |
 | `txt_paragraph_breaks` | no | How `.txt` files mark paragraphs: `"blank_line"` (default; a blank line separates paragraphs, and single line breaks inside a paragraph are just wrapping) or `"each_line"` (every non-blank line is a paragraph). Applies to all `.txt` inputs. |
 
 Rules: every heading must be different; each chapter needs its own file; unknown or misspelled
@@ -305,7 +306,9 @@ dashes or ellipses is labelled as such (section 5) in the finding, the summary, 
 overview, and the window's banner and list of differences.
 *Changed in 1.8.0:* an `.odt` file (LibreOffice Writer) can be checked, as an approved chapter or as
 the manuscript (section 7); before, it gave `RESULT: ERROR` ("unsupported file type"). Results for
-`.txt`, `.docx` and `.epub` files are unchanged.
+`.txt`, `.docx` and `.epub` files are unchanged. A manifest may also list e-book pages to leave
+out (`"epub_leave_out"`, section 7); such a book gives at best PASS (LIMITED COVERAGE). Manifests
+without the setting give the same results as before.
 
 ### What a PASS proves, and what it does not
 
@@ -426,7 +429,19 @@ reported as different, because the text differs.
     order (`linear="no"`); further renditions.
   - Everything in the reading order counts, including the cover text, title, copyright, contents
     and "about the author" pages. List them in the approved text (the front matter file, or a
-    chapter entry with its own heading), or the report lists them as added text.
+    chapter entry with its own heading), or the report lists them as added text, or leave them out
+    by name with `"epub_leave_out"` (below).
+  - **Leaving out e-book pages** (new in 1.8.0). Add a list of page file names to the manifest, as
+    the report shows them (for example `paragraph 2 (copyright.xhtml)`):
+    `"epub_leave_out": ["cover.xhtml", "copyright.xhtml"]`. Edit the manifest file in Notepad for
+    this; the window's manifest editor keeps the list when it saves. Those pages are still read
+    and checked for hidden text, DRM and unreadable content, but their words are not compared, so
+    the result is at best **PASS (LIMITED COVERAGE)** and the report names each page left out with
+    its word count. Names are matched exactly (letter case counts): the file name alone, or its
+    path inside the e-book (`Text/cover.xhtml`) when two pages share a name. **ERROR** if a listed
+    name is not a page of the e-book, matches more than one page, names a page twice, or if a
+    left-out page contains approved chapter text. The list applies only when the manuscript is an
+    EPUB; with any other manuscript the report says that nothing was left out.
   - Tried with files made by real programs (version 1.7.1): pandoc 3.1.3 (EPUB 2 and EPUB 3),
     LibreOffice 24.2 (EPUB export) and Calibre 7.6 (its default EPUB) give the expected results;
     see `tests/test_real_tools.py`. Calibre adds a cover picture with the title drawn in it, so its

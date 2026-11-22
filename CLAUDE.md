@@ -41,7 +41,7 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 |---|---|
 | `publishing_checker/readers.py` | Reads `.txt` and `.docx`. The DOCX reader is namespace-aware: every element of the main text is read, skipped with a reason (`METADATA_REASONS`), reported by the feature scan (`REPORTED_REASONS`: ERROR or NOT_CHECKED), or recorded as unrecognised (`_DocxExtractor.unrecognised`, which gives a named NOT_CHECKED). A `w:t` that was not consumed is the "Omitted text" ERROR. Notes (`_load_notes`, `_DocxExtractor.note`): each referenced note is read with the same extractor right after its body paragraph; the feature scan and the omitted-text backstop cover the body plus every referenced note; note problems are the "Native footnotes/endnotes" ERROR. |
 | `publishing_checker/notes.py` | How native footnotes/endnotes appear in compared text (1.6.0): `reference()` marks a note's place, `prefix()` starts its text paragraphs, both wrapped in U+200B (which `normalize` removes from all input, so typed text cannot imitate a note); `display()` shows them as plain brackets (used by `safe_text` and `_show`); `plain()` recognises a heading that carries a note. |
-| `publishing_checker/epub.py` | EPUB reader (1.7.0): mimetype, DRM (`encryption.xml`, font obfuscation allowed), container, package, spine of the default rendition; each XHTML document tokenized by `html.parser` (no DTD/entities) into paragraphs (`BLOCK` ends one, `INLINE` is read, `SKIP` is not text), charged to the shared `XMLBudget`. ERROR: invalid package, DRM, bad spine, encoding, MathML, hidden text (attribute or inline style). NOT_CHECKED: media/SVG, risky CSS (`CSS_RISK`), lists, `q`, ruby, unknown elements, `linear="no"` documents, extra renditions. |
+| `publishing_checker/epub.py` | EPUB reader (1.7.0): mimetype, DRM (`encryption.xml`, font obfuscation allowed), container, package, spine of the default rendition; each XHTML document tokenized by `html.parser` (no DTD/entities) into paragraphs (`BLOCK` ends one, `INLINE` is read, `SKIP` is not text), charged to the shared `XMLBudget`. ERROR: invalid package, DRM, bad spine, encoding, MathML, hidden text (attribute or inline style). NOT_CHECKED: media/SVG, risky CSS (`CSS_RISK`), lists, `q`, ruby, unknown elements, `linear="no"` documents, extra renditions. Manuscript only: the manifest's `epub_leave_out` pages (`_match_leave_out`: exact full path, package path or file name, each matching exactly one spine document, else ERROR) are parsed with every check but not compared (NOT_CHECKED, never a plain PASS); `check.py` gives ERROR when a left-out page holds approved chapter text. |
 | `publishing_checker/odt.py` | OpenDocument text reader (1.8.0), built like the DOCX reader: package checks (mimetype, master document, password, one `office:text`); every body element is read (`block`, `inline_child`), skipped because it holds no visible text (`MARKERS`, `DECLARATIONS`), reported (ERROR or NOT_CHECKED) or recorded as unrecognised; `missed()` is the "Omitted text" backstop over every text node and tail not read and not inside a reported element (`accounted`). `_Styles` resolves `text:display` hiding and `style:list-style-name` numbering through automatic, common and default styles, parents and `style:map` conditions. Notes use `notes.py` and `readers._with_note_marks`, so `.odt` and `.docx` notes compare equal. |
 | `publishing_checker/normalize.py` | The documented text normalization (README section 5). |
 | `publishing_checker/typography.py` | Display only (1.7.1): `style_only()` says whether a changed paragraph differs only in quote marks, apostrophes, dashes or ellipses; `compare.py` sets `Finding.style_only`, and the report, overview, banner and navigator name it (the navigator reads only the finding's message, never the quoted text). Never makes texts equal. 1.8.0 (Jason's rule, curly quotes are the house style): `straight_for_curly()` adds `QUOTE_MISMATCH` to the message when a curly quotation mark or apostrophe of the approved text is straight in the manuscript. |
@@ -75,7 +75,7 @@ the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KN
 | 1.6.0 | PR #5, same branch (`9b46c29`, ZIP SHA-256 `99c55d87...295a`) | 1.5.0 plus native footnote/endnote comparison, a larger diagnostic work cap (`4485bc0`, separate commit), and the comparison card's handling of changed text ending in `]`. Superseded by 1.7.0. |
 | 1.7.0 | PR #5, same branch | 1.6.0 plus EPUB checking (`7325158`): the finished e-book checked against the approved chapters, an EPUB edition in the example, a 14th self-test item; a note explaining a contents page in an EPUB's reading order (`2f1b84c`); the window guide's footnote/e-book tips, scrollbar and aligned table (`8ddf5f2`). Candidate `284c1dc`, ZIP SHA-256 `c68e68d5...44a5`; superseded by 1.7.1. |
 | 1.7.1 | PR #5, same branch (`feca684`) | 1.7.0 plus files made by real programs (pandoc, LibreOffice, Calibre) as test fixtures, and a display-only label for differences that are only quote marks, apostrophes, dashes or ellipses. Results unchanged. Automated Windows checks passed 2026-11-21 (see "Evidence for 1.7.1 on Windows"); Jason's hand checks not done. Superseded by 1.8.0 as the candidate. |
-| **1.8.0** | Same branch, **local commit only** (not pushed; Jason's go-ahead needed) | 1.7.1 plus `.odt` reading (approved chapters or manuscript; notes compare equal with Word's), two LibreOffice-made `.odt` fixtures, and a faster heading check on clean books (`compare.py`, results unchanged). Release candidate, waiting for push approval and Windows hand checks. |
+| **1.8.0** | Same branch, **local commit only** (not pushed; Jason's go-ahead needed) | 1.7.1 plus `.odt` reading (approved chapters or manuscript; notes compare equal with Word's), two LibreOffice-made `.odt` fixtures, a faster heading check on clean books (`compare.py`, results unchanged), the curly-quote rule and the `epub_leave_out` manifest setting. Release candidate, waiting for push approval and Windows hand checks. |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session
 type (HTTP 403), and publication must follow Windows verification of the exact candidate anyway.
@@ -149,6 +149,15 @@ pull request and the release notes (it cannot be written into the commit it is b
    Also `compare._near_miss_headings` now skips approved paragraphs before building its keys:
    identical results, and a clean book no longer pays for keys it never uses.
 
+11. **1.8.0: e-book pages left out by name (`epub_leave_out`).** Planned from an outside review's
+   rule "exact, unique spine-item identification; never broad patterns": a typo, a name matching
+   several pages, the same page named twice, or a left-out page holding approved chapter text is
+   ERROR. Left-out pages keep every reader check (hidden text, budgets, DRM) and are named with
+   their word count as NOT_CHECKED, so the best result is PASS (LIMITED COVERAGE), per rule 1
+   (uncompared content is never a plain PASS). A plain PASS would need Jason's decision. The
+   check for chapter text compares whole paragraphs, not headings, so a contents page can be left
+   out. The manifest editor keeps the list but does not edit it (Notepad, README section 7).
+
 ## Commands (repository folder)
 
 ```
@@ -190,6 +199,12 @@ local 1.8.0 commit:
   to end; test-only change, 5/5 passes afterwards.
 - Curly-quote rule (later commit, same day): 409 tests OK (4 skips) on Python 3.15.2; examples
   unchanged. The new tests fail when the flag never fires and when it fires for any quote change.
+- `epub_leave_out` (later commit, same day; the PC was busy, so only focused suites ran): the 10
+  new tests in `tests/test_epub_leave_out.py` plus `test_epub`, `test_manifest_builder` and
+  `test_inputs`, 64 tests OK on Python 3.15.2. Seven safety rules switched off one at a time in a
+  throwaway copy (chapter-text guard, unknown name, NOT_CHECKED note, same page twice, hidden text
+  in a left-out page, ambiguous name, duplicate entry): the new tests caught all seven. The full
+  suite (419 tests), the self-test and the ZIP were not run or rebuilt for this commit.
 - Not run: the hand checks in `WINDOWS-CHECKLIST.md`, Linux, Tk 8.6.
 
 ## Evidence for 1.7.1 on Windows (automated only)
@@ -286,7 +301,7 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (409 tests, 3-5 explained skips); the real-window self-test
+inside-the-ZIP message; the test suite (419 tests, 3-5 explained skips); the real-window self-test
 (14 items); the example EPUB (checklist 4b.7); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
 banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
 card, find, Copy report, text size, Help menu; save, cancel,
@@ -303,8 +318,7 @@ platform's permissions.
 ## Later (not in 1.8.0)
 
 - Other formats: `.doc`, `.rtf`, `.pdf`, flat `.fodt`, Strict Open XML `.docx`.
-- EPUB: an option to leave out non-chapter pages (cover, copyright) without listing them as
-  approved text; matching EPUB note links with Word native notes; EPUBs from pandoc, LibreOffice
+- EPUB: matching EPUB note links with Word native notes; EPUBs from pandoc, LibreOffice
   and Calibre have been tried (1.7.1), but not from Vellum, Atticus or Word.
 - (Decided 2026-11-21, Jason: "Curly quotes." Quote styles are never made equal; straight marks
   where the approved text is curly are flagged as a typography mismatch. Not an open question.)
