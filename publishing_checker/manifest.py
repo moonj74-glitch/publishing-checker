@@ -12,7 +12,7 @@ from .readers import TXT_BREAK_MODES
 from .limits import bounded_read, ResourceLimit, MAX_MANIFEST_BYTES, MAX_CHAPTERS
 
 TOP_KEYS = {"manifest_version", "title", "sources_include_heading", "txt_paragraph_breaks",
-            "front_matter_source", "epub_leave_out", "chapters"}
+            "front_matter_source", "epub_leave_out", "approved_headers_footers", "chapters"}
 MAX_LEAVE_OUT = 200
 CHAPTER_KEYS = {"heading", "source", "protected"}
 
@@ -39,6 +39,8 @@ class Manifest:
     size: int = -1
     # EPUB pages (spine documents) the manuscript may contain without comparing them.
     epub_leave_out: list[str] = field(default_factory=list)
+    # Header/footer wording the manuscript may use; None = headers and footers are not compared.
+    approved_headers_footers: list[str] | None = None
 
     def input_paths(self) -> list[str]:
         paths = [self.path] + [c.path for c in self.chapters]
@@ -161,6 +163,21 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
                 err(f'"epub_leave_out" lists "{page}" more than once. Keep only one.')
                 break
 
+    approved_hf = data.get("approved_headers_footers")
+    if "approved_headers_footers" in data:
+        if not isinstance(approved_hf, list) or not all(isinstance(x, str) and normalize(x) for x in approved_hf):
+            err('"approved_headers_footers" must be a list of the exact header and footer wording, for '
+                'example ["The Lighthouse Keeper", "A. Writer"]. Use [] for "no wording".')
+            approved_hf = None
+        elif len(approved_hf) > MAX_LEAVE_OUT:
+            err(f'"approved_headers_footers" can list at most {MAX_LEAVE_OUT} entries.')
+            approved_hf = None
+        else:
+            approved_hf = [normalize(x) for x in approved_hf]
+            twice = next((x for x in approved_hf if approved_hf.count(x) > 1), None)
+            if twice is not None:
+                err(f'"approved_headers_footers" lists "{twice}" more than once. Keep only one.')
+
     chapters_raw = data.get("chapters")
     chapters: list[ChapterSpec] = []
     if not isinstance(chapters_raw, list) or not chapters_raw:
@@ -219,4 +236,4 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
     if errors:
         return None, errors
     return Manifest(os.path.abspath(path), title, include, breaks, front_rel, front_path, chapters,
-                    digest, len(raw), list(leave_out)), errors
+                    digest, len(raw), list(leave_out), approved_hf), errors

@@ -178,6 +178,7 @@ in a JSON file a single backslash `\` starts a special code, so `"sources\chapte
 | `title` | no | Shown in the report. |
 | `front_matter_source` | no | An approved file with the text that comes **before the first chapter heading** (title page, dedication, contents page…). Without it, any text before the first heading is reported as added text. A contents page may list the exact chapter headings; this works when the manuscript begins with exactly the approved front matter (otherwise the check stops with an ERROR, because chapter starts would be ambiguous). |
 | `epub_leave_out` | no | E-book pages (file names in the EPUB) whose text is not compared, such as `["cover.xhtml", "copyright.xhtml"]`. Matched exactly; see section 7. The result is then at best PASS (LIMITED COVERAGE). |
+| `approved_headers_footers` | no | The exact wording your book's headers and footers may contain, such as `["The Lighthouse Keeper", "A. Writer", "Page"]`; `[]` means "no wording" (page numbers only). See "Headers and footers" in section 5. Without it, headers and footers with words in them are only named (PASS (LIMITED COVERAGE)). |
 | `txt_paragraph_breaks` | no | How `.txt` files mark paragraphs: `"blank_line"` (default; a blank line separates paragraphs, and single line breaks inside a paragraph are just wrapping) or `"each_line"` (every non-blank line is a paragraph). Applies to all `.txt` inputs. |
 
 Rules: every heading must be different; each chapter needs its own file; unknown or misspelled
@@ -256,6 +257,28 @@ texts are shown exactly as written. It is still a difference (`RESULT: DIFFERENC
 Curly marks in the manuscript where the approved text is straight get only the "quotes/dashes
 only" label.
 
+### Headers and footers
+
+By default the words in headers and footers (a running head with the book title, the author's name)
+are not compared: the report names them and the result is PASS (LIMITED COVERAGE). To check them,
+list the exact wording in the manifest, one entry per header or footer line:
+
+```json
+"approved_headers_footers": ["The Lighthouse Keeper", "A. Writer", "Page"]
+```
+
+Then every header and footer paragraph of a Word or LibreOffice manuscript must be exactly one of
+these entries (letter case, punctuation and quote marks count; tabs count as a space). Anything
+else is a **difference** ("Header/footer not approved"), with its place (for example
+`header word/header2.xml, paragraph 1`). Page numbers are generated, so they are left out: a footer
+`Page 7` matches the entry `Page`. Running heads that Word fills in from the chapter heading
+(a STYLEREF field) are also left out. Headers and footers with a picture, a text box or another
+field (such as the document title) are named as not compared. First-page, left-page and even-page
+variants are all compared, even ones a setting hides in Word; hidden LibreOffice headers are not.
+Which page shows which header or footer is not checked. `[]` means "no wording": only page
+numbers are allowed. The window's manifest editor keeps the list but does not edit it (use
+Notepad). Text files and EPUBs have no headers or footers.
+
 ## 6. Results and exit codes
 
 | Result | Meaning | Exit code |
@@ -304,6 +327,10 @@ also kept for larger edits (see Security limits), and the report's scope line na
 *Changed in 1.7.1:* results are unchanged. A difference that is only in quote marks, apostrophes,
 dashes or ellipses is labelled as such (section 5) in the finding, the summary, the chapter
 overview, and the window's banner and list of differences.
+*Changed in 1.8.0 (header and footer wording):* with the new manifest setting
+`"approved_headers_footers"` (section 5), each header and footer paragraph of a Word or LibreOffice
+manuscript is compared with the approved wording: other wording is a difference, and a book whose
+headers and footers all match can give a plain PASS. Without the setting, results are unchanged.
 *Changed in 1.8.0:* an `.odt` file (LibreOffice Writer) can be checked, as an approved chapter or as
 the manuscript (section 7); before, it gave `RESULT: ERROR` ("unsupported file type"). Results for
 `.txt`, `.docx` and `.epub` files are unchanged. A manifest may also list e-book pages to leave
@@ -336,8 +363,9 @@ A PASS does **not** establish:
 - that the manifest lists the right, approved versions of the chapters (the manifest is trusted);
 - that the files are still the same now: the report identifies the checked bytes;
   saving refuses detected hash changes, but the report is not a live certificate;
-- anything about content that is not read: headers and footers, comments, pictures, drawings,
-  charts, SmartArt and embedded objects, including text inside them;
+- anything about content that is not read: headers and footers (unless their wording is listed in
+  `"approved_headers_footers"`), comments, pictures, drawings, charts, SmartArt and embedded
+  objects, including text inside them; with the list, which page shows which header or footer;
 - formatting or layout: bold/italics, fonts (text in a symbol font such as Wingdings is compared
   as letters, and the result is limited coverage), all-caps display, white or tiny text, paragraph
   marks hidden by formatting, table layout, page/section breaks and empty paragraphs;

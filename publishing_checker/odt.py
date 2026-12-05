@@ -471,7 +471,7 @@ class _OdtExtractor:
         return found
 
 
-def read_odt(data: bytes, name: str, result) -> None:
+def read_odt(data: bytes, name: str, result, headers_footers: bool = False) -> None:
     """Fill result.paragraphs (or add ERROR findings) for an .odt file's bytes."""
     from .readers import NOT_CHECKED
 
@@ -545,7 +545,9 @@ def read_odt(data: bytes, name: str, result) -> None:
                   "are not checked, including any text inside them.")
     hf = [el for el in (styles.iter() if styles is not None else ()) if el.tag in HEADER_FOOTER
           and el.get(q("style:display")) != "false" and _written_content(el)]
-    if hf:
+    if headers_footers:   # compared by check.py against the manifest's approved list
+        result.header_footer = _header_footer_paragraphs(styles)
+    elif hf:
         uncovered(f"has {len(hf)} header/footer part(s) containing text or visual content (e.g. "
                   f"\"{_excerpt(hf[0])[:50]}\"); headers and footers are not checked.")
     if counts.get("comment"):
@@ -587,6 +589,49 @@ def read_odt(data: bytes, name: str, result) -> None:
 
 
 PAGE_FIELDS = _qs("text:page-number", "text:page-count")
+INLINE_TEXT = _qs("text:span", "text:a")
+SPACES = _qs("text:s", "text:tab", "text:line-break")
+
+
+def _header_footer_paragraphs(styles) -> list:
+    """Each shown header/footer paragraph as (where, text), text None when it cannot be
+    compared (a picture, frame, or a field other than page numbers)."""
+    items = []
+    for page in (styles.iter(q("style:master-page")) if styles is not None else ()):
+        for part in page:
+            if part.tag not in HEADER_FOOTER or part.get(q("style:display")) == "false":
+                continue
+            framed = {id(p) for f in part.iter() if f.tag.startswith(tuple("{%s}" % ns for ns in GRAPHIC_NS))
+                      for p in f.iter() if p is not f}
+            paras = [p for p in part.iter() if p.tag in (q("text:p"), q("text:h")) and id(p) not in framed]
+            for n, p in enumerate(paras, start=1):
+                where = (f"{part.tag.split('}')[1]} of page style \"{page.get(q('style:name'), '')}\", "
+                         f"paragraph {n}")
+                text = _paragraph_hf_text(p)
+                if text != "":
+                    items.append((where, text))
+    return items
+
+
+def _paragraph_hf_text(p: ET.Element) -> str | None:
+    """The exact words of one header/footer paragraph, page-number fields left out; None if
+    it holds anything else that is not plain text (default-deny)."""
+    out = [p.text or ""]
+
+    def walk(el) -> bool:
+        for c in el:
+            if c.tag in INLINE_TEXT:
+                out.append(c.text or "")
+                if not walk(c):
+                    return False
+            elif c.tag in SPACES:
+                out.append(" ")
+            elif c.tag not in PAGE_FIELDS and c.tag not in MARKERS:
+                return False
+            out.append(c.tail or "")
+        return True
+
+    return normalize("".join(out)) if walk(p) else None
 
 
 def _written_content(el: ET.Element) -> bool:

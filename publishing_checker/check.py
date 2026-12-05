@@ -121,8 +121,8 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
 
     budget = InputBudget(bytes=manifest.size)
 
-    def read_input(path, display, mode, leave_out=()):
-        r = read_document(path, display, mode, leave_out)
+    def read_input(path, display, mode, leave_out=(), headers_footers=False):
+        r = read_document(path, display, mode, leave_out, headers_footers)
         budget.add(r.size, r.paragraphs)
         return r
 
@@ -191,7 +191,10 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
         fatal = True
 
     name = os.path.basename(manuscript_path)
-    m = read_input(manuscript_path, name, manifest.txt_paragraph_breaks, manifest.epub_leave_out)
+    approved_hf = manifest.approved_headers_footers
+    m = read_input(manuscript_path, name, manifest.txt_paragraph_breaks, manifest.epub_leave_out,
+                   approved_hf is not None)
+    hf_differences = _header_footer_findings(m, approved_hf, name) if approved_hf is not None else []
     _record(result, "Manuscript", manuscript_path, name, m.size, m.sha256)
     if manifest.epub_leave_out and not manuscript_path.lower().endswith(".epub"):
         m.findings.append(Finding(NOTE, "Document note", 'The manifest lists e-book pages to leave out '
@@ -248,7 +251,7 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
                     chapter=u.label, protected=u.protected, source=f"{u.source_name}, {p.location}",
                     chapter_numbers=[u.number]))
     if ambiguous:
-        result.findings += whole_text_check(units, actual, name)
+        result.findings += whole_text_check(units, actual, name) + hf_differences
         result.compared = True
         return result
 
@@ -258,4 +261,31 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
     guard = consistency_guard(units, actual, result.findings)
     if guard:
         result.findings.append(guard)
+    result.findings += hf_differences   # after the guard: it compares the chapter text only
     return result
+
+
+def _header_footer_findings(m, approved: list[str], name: str) -> list[Finding]:
+    """Compare each header/footer paragraph with the approved wording. ERROR and NOT_CHECKED
+    go straight into the manuscript's findings; the DIFFERENCES are returned."""
+    allowed = set(approved)
+    unchecked = [where for where, text in m.header_footer if text is None]
+    wrong = [(where, text) for where, text in m.header_footer if text is not None and text not in allowed]
+    if m.header_footer_unreadable:
+        m.findings.append(Finding(ERROR, "Unreadable input", "A header or footer of the manuscript could not "
+            "be read, so it could not be compared with the approved wording.", source=name))
+    if unchecked:
+        m.findings.append(Finding(NOTE, NOT_CHECKED, f"{len(unchecked)} header/footer paragraph(s) hold a "
+            "picture, a text box or a field other than page numbers, so they were not compared: "
+            + "; ".join(unchecked[:5]) + ("; ..." if len(unchecked) > 5 else "") + ".", source=name))
+    if m.paragraphs is not None and not os.path.splitext(name)[1].lower() in (".docx", ".odt"):
+        m.findings.append(Finding(NOTE, "Document note", 'The manifest lists approved header and footer '
+            'wording ("approved_headers_footers"); this manuscript type has no headers or footers.',
+            source=name))
+    elif m.header_footer:
+        m.findings.append(Finding(NOTE, "Document note", f"{len(m.header_footer) - len(unchecked)} "
+            "header/footer paragraph(s) were compared with the approved wording. Which pages show which "
+            "header or footer was not checked.", source=name))
+    return [Finding(DIFFERENCE, "Header/footer not approved", f'{where}: "{text}" is not in the '
+                    'approved header and footer wording ("approved_headers_footers").',
+                    manuscript=f"{name}, {where}", actual=excerpt(text)) for where, text in wrong]

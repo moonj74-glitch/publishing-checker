@@ -54,6 +54,10 @@ class ReadResult:
     sha256: str = ""   # fingerprint of exactly the bytes that were parsed ("" if not read)
     size: int = -1
     left_out: list = field(default_factory=list)   # EPUB pages left out: (file name, paragraphs)
+    # With headers_footers=True: each header/footer paragraph as (where, text or None), and
+    # whether a header/footer part could not be read. None means it cannot be compared.
+    header_footer: list = field(default_factory=list)
+    header_footer_unreadable: bool = False
 
 
 def fingerprint(path: str) -> str:
@@ -65,7 +69,7 @@ def fingerprint(path: str) -> str:
 
 
 def read_document(path: str, display_name: str, txt_breaks: str = "blank_line",
-                  epub_leave_out=()) -> ReadResult:
+                  epub_leave_out=(), headers_footers: bool = False) -> ReadResult:
     """Read a supported file. Unsupported or unreadable files give an ERROR."""
     result = ReadResult(path, display_name, None)
     ext = os.path.splitext(path)[1].lower()
@@ -95,9 +99,9 @@ def read_document(path: str, display_name: str, txt_breaks: str = "blank_line",
             read_epub(data, display_name, result, epub_leave_out)
         elif ext == ".odt":
             from .odt import read_odt
-            read_odt(data, display_name, result)
+            read_odt(data, display_name, result, headers_footers)
         else:
-            _read_docx(data, display_name, result)
+            _read_docx(data, display_name, result, headers_footers)
         if result.paragraphs is not None:
             check_paragraphs(result.paragraphs)
     except ResourceLimit as exc:
@@ -381,18 +385,80 @@ def _load_styles(zf: zipfile.ZipFile, part: str) -> tuple[ET.Element | None, str
     return styles, None
 
 
+HF_VISUAL = {"drawing", "pict", "object", "txbxContent", "sym", "ruby", "subDoc", "contentPart", "altChunk",
+             "oMath", "oMathPara"}
+
+
+def _is_visual(e: ET.Element) -> bool:
+    return (_local(e) in HF_VISUAL
+            or (not e.tag.startswith("{" + W + "}") and not e.tag.startswith("{" + MC + "}")))
+
+
 def _header_footer_text(zf: zipfile.ZipFile, part: str) -> tuple[int, str, bool]:
     """(header/footer parts containing text, first such text, any part unreadable).
 
-    Headers and footers are not checked; this only lets the report say so
-    when they contain text."""
-    count, first, unreadable = 0, "", False
+    Without an approved list, headers and footers are not checked; this only
+    lets the report say so when they contain text."""
+    count, first = 0, ""
+    parts, unreadable = _header_footer_parts(zf, part)
+    for _, root in parts:
+        text = _literal_text(root)
+        if text or any(_is_visual(e) for e in root.iter()):
+            count += 1
+            first = first or text or "non-text visual content"
+    return count, first, unreadable
+
+
+def _header_footer_paragraphs(zf: zipfile.ZipFile, part: str) -> tuple[list, bool]:
+    """Each header/footer paragraph as (where, text), text None when it cannot be compared
+    (a picture, text box or a field other than page numbers and heading running heads)."""
+    items = []
+    parts, unreadable = _header_footer_parts(zf, part)
+    for name, root in parts:
+        boxed = {id(p) for box in root.iter(_w("txbxContent")) for p in box.iter(_w("p"))}
+        for n, p in enumerate((p for p in root.iter(_w("p")) if id(p) not in boxed), start=1):
+            where = f"{'header' if root.tag == _w('hdr') else 'footer'} {name}, paragraph {n}"
+            text = None if any(_is_visual(e) for e in p.iter()) else _paragraph_hf_text(p)
+            if text != "":
+                items.append((where, text))
+    return items, unreadable
+
+
+def _paragraph_hf_text(p: ET.Element) -> str | None:
+    """The exact visible words of one header/footer paragraph; page-number and heading
+    running-head fields are left out (generated). None if another field is present."""
+    if not _furniture_fields_only(p):
+        return None
+    in_simple = {id(t) for f in p.iter(_w("fldSimple")) for t in f.iter()}
+    fields: list[bool] = []
+    out = []
+    for el in p.iter():
+        if el.tag == _w("fldChar"):
+            kind = el.get(_w("fldCharType"))
+            if kind == "begin":
+                fields.append(False)
+            elif kind == "end" and fields:
+                fields.pop()
+        elif fields or id(el) in in_simple:   # (tab stops in w:pPr come first, so trimmed)
+            continue
+        elif el.tag == _w("t"):
+            out.append(el.text or "")
+        elif el.tag in (_w("tab"), _w("br"), _w("cr")):
+            out.append(" ")
+        elif el.tag == _w("noBreakHyphen"):
+            out.append("-")   # as in the main text
+    return normalize("".join(out))
+
+
+def _header_footer_parts(zf: zipfile.ZipFile, part: str) -> tuple[list, bool]:
+    """([(part name, root)] for each header/footer part, any part unreadable)."""
+    found, unreadable = [], False
     try:
         rels = _relationships(zf, part)
     except ResourceLimit:
         raise
     except Exception:
-        return 0, "", True
+        return [], True
     seen = set()
     for rel in rels:
         kind = rel.get("Type", "")
@@ -417,15 +483,8 @@ def _header_footer_text(zf: zipfile.ZipFile, part: str) -> tuple[int, str, bool]
         if root.tag != _w("hdr" if kind.endswith("/header") else "ftr"):
             unreadable = True
             continue
-        text = _literal_text(root)
-        visual = any(_local(e) in {"drawing", "pict", "object", "txbxContent", "sym", "ruby",
-                                  "subDoc", "contentPart", "altChunk", "oMath", "oMathPara"}
-                     or (not e.tag.startswith("{" + W + "}") and not e.tag.startswith("{" + MC + "}"))
-                     for e in root.iter())
-        if text or visual:
-            count += 1
-            first = first or text or "non-text visual content"
-    return count, first, unreadable
+        found.append((target, root))
+    return found, unreadable
 
 
 def _load_notes(zf: zipfile.ZipFile, part: str) -> dict:
@@ -941,7 +1000,7 @@ def _excerpt(text: str, limit: int = 80) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
+def _read_docx(data: bytes, name: str, result: ReadResult, headers_footers: bool = False) -> None:
     def error(kind: str, message: str, excerpt: str = "") -> None:
         result.findings.append(Finding(ERROR, kind, f"{name}: {message}", source=name,
                                        actual=_excerpt(excerpt) if excerpt else ""))
@@ -959,7 +1018,11 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
             part = _main_part_name(zf)
             root = _read_zip_xml(zf, part)
             styles, styles_problem = _load_styles(zf, part)
-            hf_count, hf_text, hf_unreadable = _header_footer_text(zf, part)
+            if headers_footers:   # compared by check.py against the manifest's approved list
+                result.header_footer, result.header_footer_unreadable = _header_footer_paragraphs(zf, part)
+                hf_count, hf_text, hf_unreadable = 0, "", False
+            else:
+                hf_count, hf_text, hf_unreadable = _header_footer_text(zf, part)
             notes = _load_notes(zf, part)
     except zipfile.BadZipFile:
         error("Unreadable input", "is not a valid .docx file. It may be damaged, password-protected, "

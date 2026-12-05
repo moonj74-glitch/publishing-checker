@@ -158,6 +158,16 @@ pull request and the release notes (it cannot be written into the commit it is b
    check for chapter text compares whole paragraphs, not headings, so a contents page can be left
    out. The manifest editor keeps the list but does not edit it (Notepad, README section 7).
 
+12. **1.8.0: header and footer wording (`approved_headers_footers`).** Planned with an outside
+   design review, cut to its smallest safe part: a manifest list of approved wording, compared per
+   paragraph of every Word header/footer part (`readers._header_footer_paragraphs`, all variants,
+   even ones `titlePg`/`evenAndOddHeaders` hide) and every shown ODF master-page header/footer
+   (`odt._header_footer_paragraphs`). Page-number fields and Word's Heading STYLEREF are left out
+   (generated); any other field, picture or text box makes the paragraph NOT_CHECKED (default-deny);
+   an unreadable part is ERROR. Differences are added after `consistency_guard`, which compares the
+   chapter text only. Without the setting, readers behave exactly as before. Not done: per-section
+   expectations (which page shows which head), field-result checks.
+
 ## Commands (repository folder)
 
 ```
@@ -206,6 +216,12 @@ local 1.8.0 commit:
   in a left-out page, ambiguous name, duplicate entry): the new tests caught all seven. Then, on
   `6527b4e` (2026-11-22): full suite 419 tests OK (4 skips) on Python 3.15.2 and 3.12.16. Not run
   for it: Python 3.14, the self-test (opens real windows), the benchmark; ZIP not rebuilt.
+- Self-test on `c30c8f5` (2026-12-04): 14 passed, 0 failed (Python 3.15.2, Tk 9.0.4).
+- `approved_headers_footers` (2026-12-05): 15 new tests in `tests/test_headers_footers.py`; with
+  the Word, LibreOffice, manifest, input and PASS-audit suites, 132 tests OK on Python 3.15.2.
+  Thirteen rules switched off one at a time in a throwaway copy: twelve caught; the thirteenth
+  (skipping Word tab-stop definitions) could never change a result, so that code was removed. Full
+  suite (434 tests) not yet run for this commit.
 - Not run: the hand checks in `WINDOWS-CHECKLIST.md`, Linux, Tk 8.6.
 
 ## Evidence for 1.7.1 on Windows (automated only)
@@ -302,7 +318,7 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (419 tests, 3-5 explained skips); the real-window self-test
+inside-the-ZIP message; the test suite (434 tests, 3-5 explained skips); the real-window self-test
 (14 items); the example EPUB (checklist 4b.7); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
 banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
 card, find, Copy report, text size, Help menu; save, cancel,
@@ -323,7 +339,8 @@ platform's permissions.
   and Calibre have been tried (1.7.1), but not from Vellum, Atticus or Word.
 - (Decided 2026-11-21, Jason: "Curly quotes." Quote styles are never made equal; straight marks
   where the approved text is curly are flagged as a typography mismatch. Not an open question.)
-- Header and footer text comparison (now named as not checked).
+- Header and footer placement (which page shows which header); the wording is compared since the
+  `approved_headers_footers` setting (1.8.0). Also checking `PAGE` field results for stray words.
 - Remembering recent files would need a settings file; not done, because the program writes
   nothing unasked. Drag-and-drop needs a non-standard Tk extension.
 - Anything the Windows verification of 1.7.1 finds (for example unrecognised elements in files
