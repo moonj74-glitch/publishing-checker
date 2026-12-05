@@ -228,7 +228,8 @@ local 1.8.0 commit:
   Thirteen rules switched off one at a time in a throwaway copy: twelve caught; the thirteenth
   (skipping Word tab-stop definitions) could never change a result, so that code was removed. Full
   suite: 434 tests OK (4 skips) on Python 3.15.2 for `354ca88`. Review fixes (next commit): 6
-  more rules switched off one at a time, all caught; 438 tests in the suite.
+  more rules switched off one at a time, all caught; full suite 438 tests OK (4 skips) on Python
+  3.15.2 and 3.14.7 for `dce2255`. Not run for it: 3.12, the self-test, the benchmark; ZIP not rebuilt.
 - Not run: the hand checks in `WINDOWS-CHECKLIST.md`, Linux, Tk 8.6.
 
 ## Evidence for 1.7.1 on Windows (automated only)
