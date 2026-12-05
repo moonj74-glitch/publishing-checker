@@ -86,6 +86,24 @@ class Word(BookTestCase):
         result = self.check(header=(picture, "<w:r><w:t>Wrong words</w:t></w:r>"))
         self.assertDifferences(result, "Header/footer not approved")
 
+    def test_hidden_words_and_tracked_changes_are_not_compared(self):
+        for header in ('<w:r><w:t xml:space="preserve">The Lighthouse </w:t></w:r>'
+                       '<w:r><w:rPr><w:vanish/></w:rPr><w:t>Keeper</w:t></w:r>',
+                       '<w:r><w:t>The Lighthouse Keeper</w:t></w:r><w:ins w:id="1" w:author="A"><w:r>'
+                       "<w:t>!</w:t></w:r></w:ins>",
+                       '<w:r><w:t>The Lighthouse Keeper</w:t></w:r><w:del w:id="1" w:author="A"><w:r>'
+                       "<w:delText>!</w:delText></w:r></w:del>"):
+            with self.subTest(header[-40:]):
+                result = self.check(header=(header,))
+                self.assertEqual(result.status, LIMITED, self.messages(result))
+
+    def test_page_number_fields_must_show_a_number(self):
+        self.assertPass(self.check(footer=(PAGE_FOOTER.replace(">3<", ">iv<"),)))
+        for footer in (PAGE_FOOTER.replace(">3<", ">Reunion<"),
+                       '<w:fldSimple w:instr=" PAGE "><w:r><w:t>Reunion</w:t></w:r></w:fldSimple>'):
+            with self.subTest(footer[-50:]):
+                self.assertEqual(self.check(footer=(footer,)).status, LIMITED)
+
     def test_an_unreadable_header_part_is_an_error(self):
         result = self.check(parts={"word/footer1.xml": part("ftr", PAGE_FOOTER)})   # header1.xml missing
         self.assertIncomplete(result, "Unreadable input")
@@ -116,6 +134,24 @@ class LibreOffice(BookTestCase):
         xml = ('<style:master-page style:name="Standard"><style:header style:display="false"><text:p>Old '
                "words</text:p></style:header></style:master-page>")
         self.assertPass(self.check(xml))
+
+    def test_words_hidden_by_a_style_are_not_compared(self):
+        hidden = '<style:style style:name="H" style:family="{}"><style:text-properties text:display="none"/></style:style>'
+        for family, header in (("text", '<text:p>The Lighthouse <text:span text:style-name="H">Keeper</text:span></text:p>'),
+                               ("paragraph", '<text:p text:style-name="H">The Lighthouse Keeper</text:p>')):
+            with self.subTest(family):
+                manifest = self.make_book(extra={"approved_headers_footers": [TITLE, "The Lighthouse", "Page"]})
+                path = self.path(f"{family}.odt")
+                make_odt(path, body=body_with(), styles=hidden.format(family), master=master(header, self.PAGE))
+                result = run_check(manifest, path)
+                self.assertEqual(result.status, LIMITED, [f.message for f in result.findings])
+
+    def test_page_number_must_show_a_number_and_page_frames_are_named(self):
+        self.assertEqual(self.check(master(f"<text:p>{TITLE}</text:p>", self.PAGE.replace(">7<", ">Reunion<"))).status,
+                         LIMITED)
+        frame = '<draw:frame draw:name="F"><draw:text-box><text:p>Reunion</text:p></draw:text-box></draw:frame>'
+        result = self.check(master(f"<text:p>{TITLE}</text:p>{frame}", self.PAGE))
+        self.assertEqual(result.status, LIMITED, [f.message for f in result.findings])
 
     def test_title_field_or_picture_is_named(self):
         for header in ("<text:p><text:title>The Lighthouse Keeper</text:title></text:p>",

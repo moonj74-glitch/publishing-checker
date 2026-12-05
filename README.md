@@ -272,8 +272,9 @@ these entries (letter case, punctuation and quote marks count; tabs count as a s
 else is a **difference** ("Header/footer not approved"), with its place (for example
 `header word/header2.xml, paragraph 1`). Page numbers are generated, so they are left out: a footer
 `Page 7` matches the entry `Page`. Running heads that Word fills in from the chapter heading
-(a STYLEREF field) are also left out. Headers and footers with a picture, a text box or another
-field (such as the document title) are named as not compared. First-page, left-page and even-page
+(a STYLEREF field) are also left out. A page-number field must show a number; one that shows
+words is not compared. Headers and footers with a picture, a text box, a frame, another field (such
+as the document title), hidden words or tracked changes are named as not compared. First-page, left-page and even-page
 variants are all compared, even ones a setting hides in Word; hidden LibreOffice headers are not.
 Which page shows which header or footer is not checked. `[]` means "no wording": only page
 numbers are allowed. The window's manifest editor keeps the list but does not edit it (use

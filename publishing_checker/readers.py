@@ -389,6 +389,11 @@ HF_VISUAL = {"drawing", "pict", "object", "txbxContent", "sym", "ruby", "subDoc"
              "oMath", "oMathPara"}
 
 
+# Tracked changes and hidden formatting: what a reader sees is uncertain, so not compared.
+HF_UNSURE = {"ins", "del", "moveFrom", "moveTo", "vanish", "specVanish", "webHidden"}
+PAGE_NUMBER = re.compile(r"[0-9]*|[ivxlcdm]+|[IVXLCDM]+")
+
+
 def _is_visual(e: ET.Element) -> bool:
     return (_local(e) in HF_VISUAL
             or (not e.tag.startswith("{" + W + "}") and not e.tag.startswith("{" + MC + "}")))
@@ -427,23 +432,30 @@ def _header_footer_paragraphs(zf: zipfile.ZipFile, part: str) -> tuple[list, boo
 def _paragraph_hf_text(p: ET.Element) -> str | None:
     """The exact visible words of one header/footer paragraph; page-number and heading
     running-head fields are left out (generated). None if another field is present."""
-    if not _furniture_fields_only(p):
+    if not _furniture_fields_only(p) or any(_local(e) in HF_UNSURE for e in p.iter()):
         return None
-    in_simple = {id(t) for f in p.iter(_w("fldSimple")) for t in f.iter()}
-    fields: list[bool] = []
+    simple = {id(t): f.get(_w("instr"), "") for f in p.iter(_w("fldSimple")) for t in f.iter()}
+    fields: list[list] = []   # per open field: [instruction text, past "separate"]
     out = []
     for el in p.iter():
         if el.tag == _w("fldChar"):
             kind = el.get(_w("fldCharType"))
             if kind == "begin":
-                fields.append(False)
+                fields.append([""])
             elif kind == "end" and fields:
                 fields.pop()
-        elif fields or id(el) in in_simple:   # (tab stops in w:pPr come first, so trimmed)
-            continue
+        elif el.tag == _w("instrText") and fields:
+            fields[-1][0] += el.text or ""
+        elif fields or id(el) in simple:   # (tab stops in w:pPr come first, so trimmed)
+            # A page-number field shows its saved result until Word updates it: only a number
+            # can be left out. (STYLEREF shows a heading, which the chapter check compares.)
+            code = fields[-1][0] if fields else simple[id(el)]
+            if (el.tag == _w("t") and not code.strip().upper().startswith("STYLEREF")
+                    and not PAGE_NUMBER.fullmatch((el.text or "").strip())):
+                return None
         elif el.tag == _w("t"):
             out.append(el.text or "")
-        elif el.tag in (_w("tab"), _w("br"), _w("cr")):
+        elif el.tag in (_w("tab"), _w("ptab"), _w("br"), _w("cr")):
             out.append(" ")
         elif el.tag == _w("noBreakHyphen"):
             out.append("-")   # as in the main text

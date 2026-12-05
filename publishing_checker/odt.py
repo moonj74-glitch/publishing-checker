@@ -597,6 +597,7 @@ def _header_footer_paragraphs(styles) -> list:
     """Each shown header/footer paragraph as (where, text), text None when it cannot be
     compared (a picture, frame, or a field other than page numbers)."""
     items = []
+    resolver = _Styles(styles, styles)   # header styles live in styles.xml, automatic ones included
     for page in (styles.iter(q("style:master-page")) if styles is not None else ()):
         for part in page:
             if part.tag not in HEADER_FOOTER or part.get(q("style:display")) == "false":
@@ -604,29 +605,43 @@ def _header_footer_paragraphs(styles) -> list:
             framed = {id(p) for f in part.iter() if f.tag.startswith(tuple("{%s}" % ns for ns in GRAPHIC_NS))
                       for p in f.iter() if p is not f}
             paras = [p for p in part.iter() if p.tag in (q("text:p"), q("text:h")) and id(p) not in framed]
+            inside = {id(e) for p in paras for e in p.iter()}
+            if any(e.tag.startswith(tuple("{%s}" % ns for ns in GRAPHIC_NS)) and id(e) not in inside
+                   for e in part.iter()):   # a frame anchored to the page, not to a paragraph
+                items.append((f"{part.tag.split('}')[1]} of page style \"{page.get(q('style:name'), '')}\", "
+                              "a frame or drawing", None))
             for n, p in enumerate(paras, start=1):
                 where = (f"{part.tag.split('}')[1]} of page style \"{page.get(q('style:name'), '')}\", "
                          f"paragraph {n}")
-                text = _paragraph_hf_text(p)
+                text = _paragraph_hf_text(p, resolver)
                 if text != "":
                     items.append((where, text))
     return items
 
 
-def _paragraph_hf_text(p: ET.Element) -> str | None:
+def _paragraph_hf_text(p: ET.Element, resolver: _Styles) -> str | None:
     """The exact words of one header/footer paragraph, page-number fields left out; None if
-    it holds anything else that is not plain text (default-deny)."""
+    it holds anything else that is not plain text, or a style hides or numbers it (default-deny)."""
+    names = [v for a in ("text:style-name", "text:cond-style-name") for v in resolver.variants(p.get(q(a)))]
+    if any(resolver.display("paragraph", n) or resolver.numbered(n) for n in names):
+        return None
+    from .readers import PAGE_NUMBER   # here: readers imports this module
     out = [p.text or ""]
 
     def walk(el) -> bool:
         for c in el:
             if c.tag in INLINE_TEXT:
+                if resolver.display("text", c.get(q("text:style-name"))):
+                    return False
                 out.append(c.text or "")
                 if not walk(c):
                     return False
             elif c.tag in SPACES:
                 out.append(" ")
-            elif c.tag not in PAGE_FIELDS and c.tag not in MARKERS:
+            elif c.tag in PAGE_FIELDS:   # shows its saved text until updated: only a number is generated
+                if len(c) or not PAGE_NUMBER.fullmatch((c.text or "").strip()):
+                    return False
+            elif c.tag not in MARKERS:
                 return False
             out.append(c.tail or "")
         return True

@@ -165,8 +165,14 @@ pull request and the release notes (it cannot be written into the commit it is b
    (`odt._header_footer_paragraphs`). Page-number fields and Word's Heading STYLEREF are left out
    (generated); any other field, picture or text box makes the paragraph NOT_CHECKED (default-deny);
    an unreadable part is ERROR. Differences are added after `consistency_guard`, which compares the
-   chapter text only. Without the setting, readers behave exactly as before. Not done: per-section
-   expectations (which page shows which head), field-result checks.
+   chapter text only. Without the setting, readers behave exactly as before. An adversarial review
+   (Vibe) found three gaps, all fixed with tests: a page-number field whose saved result shows
+   words (Word and ODF; now it must look like a number), and an ODF frame anchored to the page
+   directly in a header (now named). Its fourth finding (deep span nesting crashing the recursive
+   ODF walker) cannot happen: the XML depth limit is 64. Also fixed from self-review: hidden
+   formatting and tracked changes in Word headers, and ODF styles that hide or number header
+   text, make the paragraph NOT_CHECKED. Not done: per-section expectations (which page shows
+   which head); Word STYLEREF results are trusted as the heading Word fills in.
 
 ## Commands (repository folder)
 
@@ -221,7 +227,8 @@ local 1.8.0 commit:
   the Word, LibreOffice, manifest, input and PASS-audit suites, 132 tests OK on Python 3.15.2.
   Thirteen rules switched off one at a time in a throwaway copy: twelve caught; the thirteenth
   (skipping Word tab-stop definitions) could never change a result, so that code was removed. Full
-  suite (434 tests) not yet run for this commit.
+  suite: 434 tests OK (4 skips) on Python 3.15.2 for `354ca88`. Review fixes (next commit): 6
+  more rules switched off one at a time, all caught; 438 tests in the suite.
 - Not run: the hand checks in `WINDOWS-CHECKLIST.md`, Linux, Tk 8.6.
 
 ## Evidence for 1.7.1 on Windows (automated only)
@@ -318,7 +325,7 @@ seen. `WINDOWS-CHECKLIST.md` covers them.
 ## Remaining checks before publication (Windows, by Jason)
 
 All of `WINDOWS-CHECKLIST.md` on the exact candidate ZIP (SHA-256 compared first): launchers and the
-inside-the-ZIP message; the test suite (434 tests, 3-5 explained skips); the real-window self-test
+inside-the-ZIP message; the test suite (438 tests, 3-5 explained skips); the real-window self-test
 (14 items); the example EPUB (checklist 4b.7); a real Word file with a footnote (checklist 11c); the window's look on Windows (sharp text and icon, fits the screen, welcome page,
 banner colours, book map); native Open/Save dialogs; navigator, colour marks, the side-by-side
 card, find, Copy report, text size, Help menu; save, cancel,
