@@ -9,6 +9,8 @@ writes only into tests/fixtures/real_tools/ and a temporary folder, and never
 changes example/.
 
     python3 -B tools/make_real_tool_fixtures.py
+    python3 -B tools/make_real_tool_fixtures.py --odt   # only the OpenDocument files (1.8.0);
+                                                         # needs pandoc and LibreOffice, not Calibre
 """
 
 from __future__ import annotations
@@ -206,6 +208,57 @@ def risk_set(tmp: str, office: tuple) -> list[str]:
     return names
 
 
+def odt_set(tmp: str, office: tuple) -> list[str]:
+    """OpenDocument text files (1.8.0) saved by LibreOffice itself: the whole story, the
+    story with real footnotes, the features chapter, and the risky features (tests/fixtures/
+    real_tools/libreoffice-odt/)."""
+    work = os.path.join(tmp, "odt")
+    os.makedirs(work)
+    with open(os.path.join(work, "book.md"), "w", encoding="utf-8") as f:
+        f.write(book_markdown())
+    run("pandoc", "-f", "markdown-smart", "book.md", "-o", "book.docx", cwd=work)
+    run(*office, "odt", "book.docx", cwd=work)
+    shutil.copyfile(os.path.join(work, "book.odt"), os.path.join(OUT, "libreoffice.odt"))
+    names = ["libreoffice.odt"]
+    # The story with footnotes: the approved chapters are the pandoc Word files in footnotes/.
+    with open(os.path.join(EXAMPLE, "manifest.json"), encoding="utf-8") as f:
+        manifest = json.load(f)
+    book = []
+    for c, ch in enumerate(manifest["chapters"]):
+        read = readers.read_document(os.path.join(EXAMPLE, ch["source"]), ch["source"])
+        paras, notes = [], []
+        for p, para in enumerate(read.paragraphs):
+            if (c, p) in FOOTNOTES:
+                paras.append(f"{para.text}[^n{c}{p}]")
+                notes.append(f"[^n{c}{p}]: {FOOTNOTES[(c, p)]}")
+            else:
+                paras.append(para.text)
+        book += ["# " + ch["heading"]] + paras + notes
+    with open(os.path.join(work, "notes.md"), "w", encoding="utf-8") as f:
+        f.write("\n\n".join(book) + "\n")
+    run("pandoc", "-f", "markdown-smart", "notes.md", "-o", "notes.docx", cwd=work)
+    run(*office, "odt", "notes.docx", cwd=work)
+    shutil.copyfile(os.path.join(work, "notes.odt"), os.path.join(OUT, "libreoffice-footnotes.odt"))
+    names.append("libreoffice-footnotes.odt")
+    with open(os.path.join(work, "features.md"), "w", encoding="utf-8") as f:
+        f.write(FEATURES)
+    with open(os.path.join(work, "picture.png"), "wb") as f:
+        f.write(tiny_png())
+    run("pandoc", "-f", "markdown-smart", "features.md", "-o", "features.docx", cwd=work)
+    run(*office, "odt", "features.docx", cwd=work)
+    shutil.copyfile(os.path.join(work, "features.odt"), os.path.join(OUT, "features-libreoffice.odt"))
+    names.append("features-libreoffice.odt")
+    target = os.path.join(OUT, "libreoffice-odt")
+    os.makedirs(target, exist_ok=True)
+    for name, (styles, changes, body) in RISKS.items():
+        with open(os.path.join(work, name + ".fodt"), "w", encoding="utf-8") as f:
+            f.write(ODF.format(styles=styles, changes=changes, body=body))
+        run(*office, "odt", name + ".fodt", cwd=work)
+        shutil.copyfile(os.path.join(work, name + ".odt"), os.path.join(target, name + ".odt"))
+        names.append(f"libreoffice-odt/{name}.odt")
+    return names
+
+
 def run(*args: str, cwd: str) -> None:
     subprocess.run(args, cwd=cwd, check=True, stdout=subprocess.DEVNULL, timeout=300)
 
@@ -215,6 +268,25 @@ def version(*args: str) -> str:
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--odt"]:
+        for tool in ("pandoc", "soffice"):
+            if not shutil.which(tool):
+                print(f"{tool} is not installed; nothing was written.")
+                return 2
+        with tempfile.TemporaryDirectory() as tmp:
+            office = ("soffice", "-env:UserInstallation=file://" + os.path.join(tmp, "profile"),
+                      "--headless", "--convert-to")
+            names = odt_set(tmp, office)
+            soffice = version("soffice", "--version")
+        tools_txt = os.path.join(OUT, "TOOLS.txt")
+        with open(tools_txt, encoding="utf-8") as f:
+            text = f.read()
+        line = f"OpenDocument files (libreoffice*.odt, features-libreoffice.odt, libreoffice-odt/) made with --odt by:\n  {soffice}\n"
+        if line not in text:
+            with open(tools_txt, "a", encoding="utf-8", newline="\n") as f:
+                f.write(line)
+        print(f"Wrote {len(names)} files to {OUT}")
+        return 0
     for tool in ("pandoc", "soffice", "ebook-convert"):
         if not shutil.which(tool):
             print(f"{tool} is not installed; nothing was written.")
@@ -244,6 +316,7 @@ def main() -> int:
         names += footnote_set(tmp, office)
         names += feature_set(tmp, office)
         names += risk_set(tmp, office)
+        names += odt_set(tmp, office)
         # Calibre: its default EPUB (with the cover picture it generates) from pandoc's Word files.
         for source, target in (("pandoc.docx", "calibre.epub"),
                                (os.path.join("features", "features-pandoc.docx"), "features-calibre.epub")):

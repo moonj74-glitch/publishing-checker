@@ -53,7 +53,7 @@ class ManifestEditor:
         win = self.win = tk.Toplevel(app.root)
         name = os.path.basename(self.manifest_path)
         win.title(f"Edit manifest - {safe_text(name)}" if name else "New manifest")
-        win.geometry(f"{int(980 * s)}x{int(660 * s)}")
+        win.geometry(f"{int(980 * s)}x{int(700 * s)}")
         win.minsize(int(760 * s), int(520 * s))
         win.transient(app.root)
         win.protocol("WM_DELETE_WINDOW", self.cancel)
@@ -128,6 +128,15 @@ class ManifestEditor:
         ttk.Entry(front, textvariable=self.front_var, state="readonly").grid(row=0, column=1, sticky="ew", padx=6)
         ttk.Button(front, text="Browse...", command=self.pick_front).grid(row=0, column=2)
         ttk.Button(front, text="Clear", command=self.clear_front).grid(row=0, column=3, padx=(6, 0))
+        ttk.Label(front, text="E-book pages to leave out (optional):").grid(row=1, column=0, sticky="w",
+                                                                           pady=(6, 0))
+        self.skip_var = tk.StringVar(value=", ".join(self.draft.epub_skip))
+        ttk.Entry(front, textvariable=self.skip_var).grid(row=1, column=1, columnspan=3, sticky="ew",
+                                                          padx=(6, 0), pady=(6, 0))
+        self.skip_var.trace_add("write", lambda *_a: self.skip_changed())
+        ttk.Label(front, text="For an EPUB manuscript only: file names such as cover.xhtml, copyright.xhtml, "
+                  "separated by commas. They are named in the report and not compared.",
+                  foreground="#5f6368").grid(row=2, column=1, columnspan=3, sticky="w", padx=(6, 0))
 
         self.problem_label = tk.Label(frame, anchor="w", justify="left", font=(app.ui_font, 10))
         self.problem_label.grid(row=6, column=0, sticky="ew", pady=(10, 0))
@@ -249,7 +258,7 @@ class ManifestEditor:
     def add_files(self) -> None:
         paths = self.app.filedialog.askopenfilenames(
             parent=self.win, title="Choose the approved chapter files",
-            filetypes=[("Word or text", "*.docx *.txt"), ("All files", "*.*")])
+            filetypes=[("Word, OpenDocument or text", "*.docx *.odt *.txt"), ("All files", "*.*")])
         if isinstance(paths, str):
             paths = self.app.root.tk.splitlist(paths)
         known = {os.path.normcase(os.path.abspath(c.source)) for c in self.draft.chapters}
@@ -307,11 +316,17 @@ class ManifestEditor:
     def pick_front(self) -> None:
         path = self.app.filedialog.askopenfilename(
             parent=self.win, title="Choose the approved front matter file",
-            filetypes=[("Word or text", "*.docx *.txt"), ("All files", "*.*")])
+            filetypes=[("Word, OpenDocument or text", "*.docx *.odt *.txt"), ("All files", "*.*")])
         if path:
             self.draft.front_matter = os.path.abspath(path)
             self.dirty = True
             self.refresh(self.index())
+
+    def skip_changed(self) -> None:
+        names = mb.parse_epub_skip(self.skip_var.get())
+        if names != self.draft.epub_skip:
+            self.draft.epub_skip = names
+            self.changed()
 
     def clear_front(self) -> None:
         if self.draft.front_matter:

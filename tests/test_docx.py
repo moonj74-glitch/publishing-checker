@@ -167,7 +167,8 @@ class DocxUnreadable(BookTestCase):
             zf.writestr("hello.txt", "hi")
         self.assertIncomplete(run_check(manifest, path), "Unreadable input")
 
-    def test_strict_open_xml_is_refused(self):
+    def test_strict_open_xml_is_read(self):
+        # 1.8.0: Strict files are read with the same rules (more in test_strict_and_skip.py).
         manifest = self.make_book()
         path = self.path("book.docx")
         make_docx(path, book_lines())
@@ -179,7 +180,9 @@ class DocxUnreadable(BookTestCase):
         with zipfile.ZipFile(path, "w") as zf:
             for n, data in parts.items():
                 zf.writestr(n, data)
-        self.assertIncomplete(run_check(manifest, path), "Unsupported document")
+        result = run_check(manifest, path)
+        self.assertPass(result)
+        self.assertTrue(any("Strict Open XML" in f.message for f in result.findings if f.severity == NOTE))
 
     def test_corrupt_compressed_data(self):
         # Regression: a damaged deflate stream raised zlib.error (a crash).

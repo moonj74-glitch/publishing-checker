@@ -59,7 +59,7 @@ class ManifestBuilder(BookTestCase):
         self.assertIn("Chapters 1 and 3 have the same heading", found)
         self.assertIn("The same file is used twice (chapter 1 and chapter 4)", found)
         self.assertIn("no longer exists", found)
-        self.assertIn("must be .docx, .txt or .epub: notes.pdf", found)
+        self.assertIn("must be .docx, .odt, .txt or .epub: notes.pdf", found)
         with self.assertRaises(ValueError):
             mb.to_json(draft, self.path("m.json"))
 

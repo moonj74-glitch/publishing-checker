@@ -24,6 +24,7 @@ from publishing_checker.check import run_check  # noqa: E402
 from publishing_checker.report import render  # noqa: E402
 from tests.docx_builder import make_docx, make_docx_with_notes, note_ref, para  # noqa: E402
 from tests.epub_builder import book_epub  # noqa: E402
+from tests.odt_builder import book_odt  # noqa: E402
 
 CHAPTERS, PARAS, WORDS = 40, 30, 100     # 40 x 30 x 100 = 120,000 words of body text
 rnd = random.Random(1)
@@ -161,6 +162,13 @@ def main():
             chapters = [(heading, change(body, expect)) for heading, body in book]
             path = os.path.join(folder, label.replace(" ", "_") + ".epub")
             book_epub(path, chapters)
+            runs.append((label, os.path.join(folder, "manifest.json"), path, expect))
+        for label, change in (("OpenDocument edition of the clean book", unchanged),
+                              ("OpenDocument edition with every paragraph edited", every_paragraph_edited)):
+            expect = {"Changed passage": 0, "Missing passage": 0, "Added passage": 0}
+            chapters = [(heading, change(body, expect)) for heading, body in book]
+            path = os.path.join(folder, label.replace(" ", "_") + ".odt")
+            book_odt(path, chapters)
             runs.append((label, os.path.join(folder, "manifest.json"), path, expect))
         notes_manifest, notes_runs = notes_scenarios(folder, book)
         runs += [(label, notes_manifest, path, expect) for label, path, expect in notes_runs]

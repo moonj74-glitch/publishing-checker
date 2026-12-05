@@ -25,7 +25,7 @@ from .findings import ERROR, NOTE, Finding, Paragraph
 from .normalize import normalize
 from . import notes as note_text
 
-SUPPORTED_EXTENSIONS = (".txt", ".docx", ".epub")
+SUPPORTED_EXTENSIONS = (".txt", ".docx", ".epub", ".odt")
 # Finding kind for content that is present in a file but outside what the
 # check compares (pictures, headers/footers, comments, symbol fonts). Any such
 # finding turns a PASS into "PASS (LIMITED COVERAGE)".
@@ -36,7 +36,6 @@ TXT_BREAK_MODES = ("blank_line", "each_line")
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 M = "http://schemas.openxmlformats.org/officeDocument/2006/math"
-STRICT_W = "http://purl.oclc.org/ooxml/wordprocessingml/main"
 MC = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 
@@ -63,8 +62,12 @@ def fingerprint(path: str) -> str:
         return ""
 
 
-def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") -> ReadResult:
-    """Read a supported file. Unsupported or unreadable files give an ERROR."""
+def read_document(path: str, display_name: str, txt_breaks: str = "blank_line",
+                  epub_skip: tuple = ()) -> ReadResult:
+    """Read a supported file. Unsupported or unreadable files give an ERROR.
+
+    epub_skip names documents of an EPUB's reading order to leave out (the
+    manifest's "epub_skip_documents"; used only for the assembled manuscript)."""
     result = ReadResult(path, display_name, None)
     ext = os.path.splitext(path)[1].lower()
 
@@ -74,10 +77,10 @@ def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") 
 
     if ext not in SUPPORTED_EXTENSIONS:
         hint = ""
-        if ext in (".doc", ".rtf", ".odt", ".pdf", ".pages"):
+        if ext in (".doc", ".rtf", ".pdf", ".pages", ".fodt", ".sxw"):
             hint = " Open it in Word and use Save As > Word Document (.docx) or Plain Text (.txt, UTF-8)."
         return fail(f"{display_name}: unsupported file type '{ext or '(none)'}'. "
-                    f"The checker reads .txt (UTF-8), .docx and .epub files.{hint}")
+                    f"The checker reads .txt (UTF-8), .docx, .odt and .epub files.{hint}")
     if not os.path.exists(path):
         return fail(f"{display_name}: file not found ({path}).")
     if not os.path.isfile(path):
@@ -90,7 +93,10 @@ def read_document(path: str, display_name: str, txt_breaks: str = "blank_line") 
             _read_txt(data, display_name, txt_breaks, result)
         elif ext == ".epub":
             from .epub import read_epub
-            read_epub(data, display_name, result)
+            read_epub(data, display_name, result, epub_skip)
+        elif ext == ".odt":
+            from .odt import read_odt
+            read_odt(data, display_name, result)
         else:
             _read_docx(data, display_name, result)
         if result.paragraphs is not None:
@@ -956,6 +962,7 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
             styles, styles_problem = _load_styles(zf, part)
             hf_count, hf_text, hf_unreadable = _header_footer_text(zf, part)
             notes = _load_notes(zf, part)
+            strict = zf._safety_budget.strict
     except zipfile.BadZipFile:
         error("Unreadable input", "is not a valid .docx file. It may be damaged, password-protected, "
               "or an older .doc file renamed to .docx.")
@@ -968,10 +975,6 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
     if root is None:
         error("Unreadable input", "does not contain a Word document body (word/document.xml).")
         return
-    if root.tag.startswith("{%s}" % STRICT_W):
-        error("Unsupported document", "uses the 'Strict Open XML' format, which version 1 does not read. "
-              "Save it from Word as a normal Word Document (.docx).")
-        return
     if root.tag != _w("document") or len(root.findall(_w("body"))) != 1:
         error("Unreadable input", "has an invalid or ambiguous Word document root/body.")
         return
@@ -979,6 +982,9 @@ def _read_docx(data: bytes, name: str, result: ReadResult) -> None:
     if body is None:
         error("Unreadable input", "has no document body.")
         return
+    if strict:
+        note("is saved in the \"Strict Open XML\" format. It was read with exactly the same rules as an "
+             "ordinary Word document.")
     if styles_problem:
         error("Unreadable styles", f"{styles_problem}. Styles can hide text or add automatic numbering, "
               "so this file cannot pass.")

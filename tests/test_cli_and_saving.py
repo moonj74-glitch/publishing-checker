@@ -172,6 +172,10 @@ class ExampleFolder(unittest.TestCase):
         result = run_check(os.path.join(EXAMPLE, "manifest.json"), os.path.join(EXAMPLE, "assembled_clean.epub"))
         self.assertEqual(result.status, "PASS", render(result))
 
+    def test_clean_example_odt_passes(self):
+        result = run_check(os.path.join(EXAMPLE, "manifest.json"), os.path.join(EXAMPLE, "assembled_clean.odt"))
+        self.assertEqual(result.status, "PASS", render(result))
+
     def test_problem_example(self):
         before = tree_snapshot(EXAMPLE)
         result = run_check(os.path.join(EXAMPLE, "manifest.json"),

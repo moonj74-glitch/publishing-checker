@@ -114,3 +114,31 @@ def make_docx_with_notes(path, blocks, footnotes: dict | None = None, endnotes: 
                 '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                 + "".join(rels) + "</Relationships>")
     make_docx(path, blocks, doc_rels=doc_rels, extra_parts=parts)
+
+
+# ---- Strict Open XML (1.8.0) ----------------------------------------------
+TO_STRICT = {
+    W_NS: "http://purl.oclc.org/ooxml/wordprocessingml/main",
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships":
+        "http://purl.oclc.org/ooxml/officeDocument/relationships",
+    "http://schemas.openxmlformats.org/officeDocument/2006/math": "http://purl.oclc.org/ooxml/officeDocument/math",
+    "http://schemas.openxmlformats.org/drawingml/2006/main": "http://purl.oclc.org/ooxml/drawingml/main",
+    "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing":
+        "http://purl.oclc.org/ooxml/drawingml/wordprocessingDrawing",
+    "http://schemas.openxmlformats.org/drawingml/2006/picture": "http://purl.oclc.org/ooxml/drawingml/picture",
+}
+
+
+def to_strict(source, target) -> None:
+    """Copy a .docx, rewriting its namespaces and relationship types the way a
+    file saved as "Strict Open XML Document" names them. (No free program here
+    writes Strict files, so the tests make them from ordinary ones.)"""
+    with zipfile.ZipFile(source) as zin, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as zout:
+        for info in zin.infolist():
+            data = zin.read(info)
+            if info.filename.endswith((".xml", ".rels")):
+                text = data.decode("utf-8")
+                for old, new in TO_STRICT.items():
+                    text = text.replace(old, new)
+                data = text.encode("utf-8")
+            zout.writestr(info, data)

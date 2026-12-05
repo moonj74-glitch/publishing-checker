@@ -230,7 +230,7 @@ class _Document(HTMLParser):
         self.flush()
 
 
-def read_epub(data: bytes, name: str, result) -> None:
+def read_epub(data: bytes, name: str, result, skip: tuple = ()) -> None:
     """Fill result.paragraphs (or add ERROR findings) for an EPUB's bytes."""
     from .docx_limits import XMLBudget, preflight
 
@@ -250,7 +250,7 @@ def read_epub(data: bytes, name: str, result) -> None:
         import io
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             budget = XMLBudget(zf)
-            paragraphs, counts, unknown, hidden, nonlinear = _read_package(zf, budget, name)
+            paragraphs, counts, unknown, hidden, nonlinear, skipped = _read_package(zf, budget, name, skip)
     except zipfile.BadZipFile:
         error("Unreadable input", "is not a valid EPUB file (not a ZIP package). It may be damaged.")
         return
@@ -291,6 +291,9 @@ def read_epub(data: bytes, name: str, result) -> None:
         found = ", ".join(f"{tag} ({n} times)" if n > 1 else tag for tag, n in sorted(unknown.items()))
         uncovered(f"contains elements the checker does not recognise: {found}. Their text is read as part "
                   "of the surrounding paragraph, but how a reading system shows them was not checked.")
+    if skipped:
+        uncovered(f"has {len(skipped)} document(s) left out by the manifest's \"epub_skip_documents\" "
+                  f"setting: {', '.join(skipped)}. Their text was not compared.")
     if nonlinear:
         uncovered(f"has {nonlinear} document(s) outside the main reading order (linear=\"no\", usually "
                   "pop-up notes or extras); their text was not compared.")
@@ -309,7 +312,30 @@ def read_epub(data: bytes, name: str, result) -> None:
     result.paragraphs = paragraphs
 
 
-def _read_package(zf: zipfile.ZipFile, budget, name: str):
+def _skip_matches(skip: tuple, spine: list) -> dict:
+    """Which spine documents the manifest leaves out: {member: name as written}.
+
+    A name matches a document's path inside the EPUB, its path relative to the
+    package document, or its file name. Every name must match exactly one
+    document, so a typo or an ambiguous name stops the check (ERROR)."""
+    chosen = {}
+    for wanted in skip:
+        hits = [member for member, relative in spine
+                if wanted in (member, relative) or wanted == posixpath.basename(member)]
+        if not hits:
+            raise EpubProblem(f'the manifest\'s "epub_skip_documents" lists "{wanted}", but the reading '
+                              "order has no document with that name")
+        if len(hits) > 1:
+            raise EpubProblem(f'the manifest\'s "epub_skip_documents" name "{wanted}" matches more than one '
+                              "document; write its full path inside the e-book")
+        if hits[0] in chosen:
+            raise EpubProblem(f'the manifest\'s "epub_skip_documents" lists {posixpath.basename(hits[0])} '
+                              "twice")
+        chosen[hits[0]] = wanted
+    return chosen
+
+
+def _read_package(zf: zipfile.ZipFile, budget, name: str, skip: tuple = ()):
     names = budget.names
     if "mimetype" not in names:
         raise EpubProblem("it has no mimetype file, so it is not an EPUB")
@@ -367,6 +393,13 @@ def _read_package(zf: zipfile.ZipFile, budget, name: str):
             text = _read_member(budget, zf, css).decode("utf-8", "replace")   # only scanned
             if CSS_RISK.search(text):
                 counts["css_risk"] = 1
+    spine = []
+    for ref in refs:
+        idref = ref.get("idref")
+        if idref in items:
+            spine.append((_resolve(base, items[idref][0]), posixpath.normpath(unquote(items[idref][0].split("#", 1)[0]))))
+    leave_out = _skip_matches(skip, spine)
+    skipped = []
     seen = set()
     for ref in refs:
         idref = ref.get("idref")
@@ -382,6 +415,9 @@ def _read_package(zf: zipfile.ZipFile, budget, name: str):
                               f"{media or '(none)'}, which is not supported")
         if member not in names:
             raise EpubProblem(f"its reading order refers to {member}, which is missing from the file")
+        if member in leave_out:
+            skipped.append(posixpath.basename(member))
+            continue
         linear = ref.get("linear", "yes") != "no"
         text = _decode(_read_member(budget, zf, member), member)
         target = paragraphs if linear else []
@@ -391,4 +427,4 @@ def _read_package(zf: zipfile.ZipFile, budget, name: str):
         hidden.extend(doc.hidden_text)
         if not linear and target:
             nonlinear += 1
-    return paragraphs, counts, unknown, hidden, nonlinear
+    return paragraphs, counts, unknown, hidden, nonlinear, skipped

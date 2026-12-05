@@ -1,4 +1,4 @@
-# Windows verification checklist (release candidate 1.7.1)
+# Windows verification checklist (release candidate 1.8.0)
 
 Use this checklist to verify one exact release candidate on a Windows PC before it is published.
 It takes about an hour. Everything uses **artificial files** (the example book and files made
@@ -36,11 +36,11 @@ Copy the output into the log. If it says `'py' is not recognized`, run the same 
 `python` instead of `py -3`, and use `python` instead of `py -3` in every later step.
 
 **0.3** Check the ZIP's fingerprint. In the same window run (if your browser renamed the file,
-for example to `publishing-checker-v1.7.1 (1).zip`, use that name):
+for example to `publishing-checker-v1.8.0 (1).zip`, use that name):
 
 ```
 cd /d "%USERPROFILE%\Downloads"
-certutil -hashfile publishing-checker-v1.7.1.zip SHA256
+certutil -hashfile publishing-checker-v1.8.0.zip SHA256
 ```
 
 Copy the long hexadecimal line into the log. It must equal the SHA-256 given with the release
@@ -48,7 +48,7 @@ candidate. **If it differs, stop: this is a different file.**
 
 **0.4** Extract it. In File Explorer, right-click the ZIP and choose **Extract All...**. Click
 **Browse...**, choose your **Documents** folder, click **Select Folder**, then **Extract**.
-In this checklist, **"the program folder"** is `Documents\publishing-checker-v1.7.1`: the folder
+In this checklist, **"the program folder"** is `Documents\publishing-checker-v1.8.0`: the folder
 that contains `README.md` and the two `.bat` files. (If you find a folder of the same name inside
 it, use the inner one.)
 
@@ -104,9 +104,9 @@ runs (about 30 seconds); windows open and close by themselves.
 py -3 -B tools\gui_selftest.py
 ```
 
-**3.2** Expected: the first line says `real window self-test` for version 1.7.1, the next lines
+**3.2** Expected: the first line says `real window self-test` for version 1.8.0, the next lines
 name your Windows, Python and Tk versions and a test folder whose name has spaces and accented
-letters, then fourteen lines starting with `PASS`, and finally `14 passed, 0 failed.` Copy the whole
+letters, then fifteen lines starting with `PASS`, and finally `15 passed, 0 failed.` Copy the whole
 output into the log.
 
 This drives the real window but answers the file dialogs itself. The native dialogs, the clipboard
@@ -115,7 +115,7 @@ and the window's appearance are checked by hand below.
 ## 4. The window: dialogs, clipboard and appearance
 
 **4.1** Double-click **`Start Publishing Checker.bat`** in the program folder. Expected: a window
-titled **Publishing Checker 1.7.1** (a black console window may stay behind it; leave it open).
+titled **Publishing Checker 1.8.0** (a black console window may stay behind it; leave it open).
 Below the file boxes a light banner says **Ready to check**, and the large box shows a welcome page
 with the program's icon (a page with a green tick), three numbered steps, and buttons **New
 manifest...**, **Try the example** and **How to check a book**; the left panel says "Chapters and
@@ -188,13 +188,17 @@ Paste into Notepad (Ctrl+V): the whole report, from `PUBLISHING CHECKER REPORT` 
 
 **4b.6** Open each menu once (**File**, **Check**, **Help**) and note anything unclear. Click
 **Help > How to check a book**: a one-page guide opens; close it. Click **Help > About Publishing
-Checker**: it shows version 1.7.1. Click **Help > Try the example**: the boxes now show the program's
+Checker**: it shows version 1.8.0. Click **Help > Try the example**: the boxes now show the program's
 own `example` folder; press **F5**: DIFFERENCES with 4 findings. (Nothing in `example` is changed.)
 
 **4b.7** The e-book: with the second **Browse...** choose `Documents\pc test\assembled_clean.epub`
-(the Open dialog's file type list says "Word, text or EPUB") and press **F5**. Expected: a green
+(the Open dialog's file type list says "Word, OpenDocument, text or EPUB") and press **F5**. Expected: a green
 **PASS** banner and three green chapter blocks, and the report's notes say nothing about content
 that was not checked.
+
+**4b.7a** The OpenDocument file: with the second **Browse...** choose
+`Documents\pc test\assembled_clean.odt` and press **F5**. Expected: a green **PASS** banner, as for
+the e-book.
 
 **4b.8** Choose `Documents\pc test\manifest.json` and `assembled_clean.docx` again (Browse) and
 press **F5**: PASS. Keep the window open for section 5.
@@ -318,7 +322,7 @@ don't have to type its name):
 
 ```
 set "HERE=%CD%"
-cd /d "%USERPROFILE%\Documents\publishing-checker-v1.7.1"
+cd /d "%USERPROFILE%\Documents\publishing-checker-v1.8.0"
 py -3 -B -m publishing_checker "%HERE%\manifest.json" "%HERE%\assembled_clean.docx"
 echo Exit code %ERRORLEVEL%
 ```
@@ -345,7 +349,7 @@ robocopy "$env:USERPROFILE\Documents\pc test" "$long" /E /NFL /NDL /NJH
 somewhere else):
 
 ```
-cd "$env:USERPROFILE\Documents\publishing-checker-v1.7.1"
+cd "$env:USERPROFILE\Documents\publishing-checker-v1.8.0"
 py -3 -B -m publishing_checker "$long\manifest.json" "$long\assembled_clean.docx"; "Exit code $LASTEXITCODE"
 ```
 
@@ -439,6 +443,32 @@ comparison card highlights `1890` and `1891`. The report must not show `\u200B` 
 **11c.5** Open `book.docx` in Word, change `1891` back to `1890`, then select the small footnote
 number after `again.` in the text and delete it (the footnote disappears too). Save, close and
 check again. Expected: **DIFFERENCES FOUND**, never PASS. Afterwards you can delete `pc notes`.
+
+## 11d. OpenDocument, Strict Word files and left-out e-book pages (new in 1.8.0)
+
+**11d.1** Real "Strict Open XML" Word file. Open `Documents\pc notes\book.docx` from section 11c
+(or any short Word file whose text you know, with its manifest) in Word. Before 11c.5 is easiest:
+do this step right after 11c.3. Choose **File > Save As**, Save as type **Strict Open XML Document
+(*.docx)**, name it `book strict.docx` in the same folder, and close Word. Check
+`Documents\pc notes\manifest.json` with `book strict.docx`. Expected: a **plain PASS**, a note "is
+saved in the \"Strict Open XML\" format" and the footnote note. If the report says "contains Word
+content that the checker does not recognise", copy that whole note into the log.
+
+**11d.2** If LibreOffice (or OpenOffice) is installed: open `Documents\pc test\assembled_clean.docx`
+in it, **File > Save As**, file type **ODF Text Document (.odt)**, name `book lo.odt` in
+`Documents\pc test`, choose **Use ODF Format!** if asked, and close it. Check
+`Documents\pc test\manifest.json` with `book lo.odt`. Expected: **PASS**. If LibreOffice is not
+installed, skip this step and write "no LibreOffice" in the log. If Word can save `.odt` on this
+computer (**File > Save As > OpenDocument Text**), do the same from Word as `book word.odt` and
+record the result: PASS is expected; copy any "does not recognise" note into the log.
+
+**11d.3** Left-out e-book page. Open the manifest editor with **Edit...** next to the manifest
+box (manifest `Documents\pc test\manifest.json`). In **E-book pages to leave out (optional)** type
+`chapter01.xhtml`, click **Save...** and save it as `skip test.json` in `Documents\pc test`. Check
+`skip test.json` with `Documents\pc test\assembled_clean.epub`. Expected: **never PASS**:
+DIFFERENCES FOUND with Chapter 1 missing, and the report names `chapter01.xhtml` as left out.
+Then type `nothing.xhtml` instead, save again (replace) and check: expected **ERROR - CHECK
+INCOMPLETE** saying no page has that name. Afterwards delete `skip test.json`.
 
 ## 11b. The manifest editor (new in 1.4.0)
 

@@ -38,6 +38,8 @@ class Draft:
     txt_paragraph_breaks: str = "blank_line"
     front_matter: str = ""      # absolute path, or "" for none
     chapters: list[ChapterDraft] = field(default_factory=list)
+    # EPUB documents to leave out of the manuscript ("epub_skip_documents", 1.8.0)
+    epub_skip: list[str] = field(default_factory=list)
 
     def input_paths(self) -> list[str]:
         return [c.source for c in self.chapters] + ([self.front_matter] if self.front_matter else [])
@@ -50,8 +52,14 @@ def load_draft(path: str) -> tuple[Draft | None, list[str]]:
         return None, [f.message for f in findings] or ["The manifest could not be read."]
     draft = Draft(manifest.title, manifest.sources_include_heading, manifest.txt_paragraph_breaks,
                   manifest.front_matter_path or "",
-                  [ChapterDraft(c.path, c.heading, c.protected) for c in manifest.chapters])
+                  [ChapterDraft(c.path, c.heading, c.protected) for c in manifest.chapters],
+                  list(manifest.epub_skip_documents))
     return draft, []
+
+
+def parse_epub_skip(text: str) -> list[str]:
+    """E-book file names typed in the editor, separated by commas (blank parts ignored)."""
+    return [part.strip().replace("\\", "/") for part in text.split(",") if part.strip()]
 
 
 def _relative(path: str, folder: str) -> str | None:
@@ -78,7 +86,7 @@ def problems(draft: Draft, manifest_path: str | None) -> list[str]:
     for what, path in entries:
         ext = os.path.splitext(path)[1].lower()
         if ext not in SUPPORTED_EXTENSIONS:
-            found.append(f"The {what} file must be .docx, .txt or .epub: {os.path.basename(path)}")
+            found.append(f"The {what} file must be .docx, .odt, .txt or .epub: {os.path.basename(path)}")
         elif not os.path.isfile(path):
             found.append(f"The {what} file no longer exists: {path}")
         key = os.path.normcase(os.path.abspath(path))
@@ -99,6 +107,15 @@ def problems(draft: Draft, manifest_path: str | None) -> list[str]:
         seen_headings.setdefault(heading, n)
     if draft.txt_paragraph_breaks not in TXT_BREAK_MODES:
         found.append("Unknown paragraph setting for .txt files.")
+    seen_skip = set()
+    for name in draft.epub_skip:
+        if any(ord(ch) < 32 for ch in name) or name.startswith(("/", "\\")) or ".." in name.replace("\\", "/").split("/"):
+            found.append(f"E-book pages to leave out: \"{name}\" is not a file name inside the e-book.")
+        elif name in seen_skip:
+            found.append(f"E-book pages to leave out: \"{name}\" is listed twice.")
+        seen_skip.add(name)
+    if len(draft.epub_skip) > 100:
+        found.append("E-book pages to leave out: at most 100 files.")
     return found
 
 
@@ -116,6 +133,8 @@ def to_json(draft: Draft, manifest_path: str) -> str:
         data["txt_paragraph_breaks"] = draft.txt_paragraph_breaks
     if draft.front_matter:
         data["front_matter_source"] = _relative(draft.front_matter, folder)
+    if draft.epub_skip:
+        data["epub_skip_documents"] = list(draft.epub_skip)
     data["chapters"] = [{"heading": normalize(c.heading), "source": _relative(c.source, folder),
                          "protected": bool(c.protected)} for c in draft.chapters]
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"

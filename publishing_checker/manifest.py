@@ -12,7 +12,8 @@ from .readers import TXT_BREAK_MODES
 from .limits import bounded_read, ResourceLimit, MAX_MANIFEST_BYTES, MAX_CHAPTERS
 
 TOP_KEYS = {"manifest_version", "title", "sources_include_heading", "txt_paragraph_breaks",
-            "front_matter_source", "chapters"}
+            "front_matter_source", "chapters", "epub_skip_documents"}
+MAX_EPUB_SKIP = 100
 CHAPTER_KEYS = {"heading", "source", "protected"}
 
 
@@ -36,6 +37,9 @@ class Manifest:
     chapters: list[ChapterSpec]
     sha256: str = ""   # fingerprint of the manifest bytes that were parsed
     size: int = -1
+    # Documents of an EPUB manuscript's reading order that are left out (1.8.0),
+    # e.g. ["cover.xhtml", "copyright.xhtml"]. Named in the report; PASS becomes LIMITED COVERAGE.
+    epub_skip_documents: tuple = ()
 
     def input_paths(self) -> list[str]:
         paths = [self.path] + [c.path for c in self.chapters]
@@ -130,6 +134,23 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
     if breaks not in TXT_BREAK_MODES:
         err(f'"txt_paragraph_breaks" must be one of: {", ".join(TXT_BREAK_MODES)}.')
 
+    skip_raw = data.get("epub_skip_documents", [])
+    skip: list[str] = []
+    if not isinstance(skip_raw, list) or not all(isinstance(x, str) for x in skip_raw):
+        err('"epub_skip_documents" must be a list of e-book file names, for example '
+            '["cover.xhtml", "copyright.xhtml"].')
+    elif len(skip_raw) > MAX_EPUB_SKIP:
+        err(f'"epub_skip_documents" can list at most {MAX_EPUB_SKIP} files.')
+    else:
+        for item in skip_raw:
+            cleaned = item.strip().replace("\\", "/")
+            if not cleaned or any(ord(ch) < 32 for ch in cleaned) or cleaned.startswith("/") or ".." in cleaned.split("/"):
+                err(f'"epub_skip_documents": "{item}" is not a file name inside the e-book.')
+            elif cleaned in skip:
+                err(f'"epub_skip_documents" lists "{cleaned}" twice.')
+            else:
+                skip.append(cleaned)
+
     base = os.path.dirname(os.path.abspath(path))
     front_rel = data.get("front_matter_source")
     front_path = None
@@ -201,4 +222,4 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
     if errors:
         return None, errors
     return Manifest(os.path.abspath(path), title, include, breaks, front_rel, front_path, chapters,
-                    digest, len(raw)), errors
+                    digest, len(raw), tuple(skip)), errors

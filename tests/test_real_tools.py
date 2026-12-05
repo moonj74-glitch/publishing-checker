@@ -202,5 +202,43 @@ class LibreOfficeWordFeatures(unittest.TestCase):
                 self.assertEqual(result.status, status, render(result))
 
 
+class LibreOfficeOdtFiles(unittest.TestCase):
+    """OpenDocument (.odt) files saved by LibreOffice 24.2 (1.8.0)."""
+
+    def test_story_passes(self):
+        result = run_check(EXAMPLE_MANIFEST, fixture("libreoffice.odt"))
+        self.assertEqual(result.status, "PASS", render(result))
+        self.assertEqual(result.findings, [])
+
+    def test_footnotes_match_the_approved_word_footnotes(self):
+        result = run_check(fixture("footnotes-manifest.json"), fixture("libreoffice-footnotes.odt"))
+        self.assertEqual(result.status, "PASS", render(result))
+
+    def test_features_chapter_reads_exactly_like_the_word_file(self):
+        odt = readers.read_document(fixture("features-libreoffice.odt"), "odt")
+        docx = readers.read_document(fixture("features-libreoffice.docx"), "docx")
+        self.assertEqual([p.text for p in odt.paragraphs], [p.text for p in docx.paragraphs])
+        self.assertEqual(sorted((f.severity, f.kind) for f in odt.findings),
+                         sorted((f.severity, f.kind) for f in docx.findings))
+
+    def test_each_risky_feature(self):
+        cases = dict(LibreOfficeWordFeatures.CASES)
+        cases["text-box"] = ([("ERROR", "Unsupported content")], ["Anchor text."], "ERROR")
+        for name, (findings, texts, status) in cases.items():
+            with self.subTest(name=name):
+                path = fixture(f"libreoffice-odt/{name}.odt")
+                read = readers.read_document(path, name)
+                self.assertEqual(sorted((f.severity, f.kind) for f in read.findings), findings)
+                shown = [note_text.display(p.text) for p in read.paragraphs]
+                self.assertEqual(shown, ["Chapter One", "An ordinary paragraph."] + texts)
+                with tempfile.TemporaryDirectory() as tmp:
+                    shutil.copyfile(path, os.path.join(tmp, "chapter.odt"))
+                    with open(os.path.join(tmp, "manifest.json"), "w", encoding="utf-8") as f:
+                        f.write('{"manifest_version": 1, "sources_include_heading": true, "chapters": '
+                                '[{"heading": "Chapter One", "source": "chapter.odt"}]}')
+                    result = run_check(os.path.join(tmp, "manifest.json"), path)
+                self.assertEqual(result.status, status, render(result))
+
+
 if __name__ == "__main__":
     unittest.main()

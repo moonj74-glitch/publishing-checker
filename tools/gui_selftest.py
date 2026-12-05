@@ -33,6 +33,7 @@ from tkinter.scrolledtext import ScrolledText  # noqa: E402
 from publishing_checker import __version__, check, gui  # noqa: E402
 from tests.docx_builder import make_docx_with_notes, note_ref  # noqa: E402
 from tests.epub_builder import book_epub  # noqa: E402
+from tests.odt_builder import book_odt  # noqa: E402
 
 CHAPTERS = [("Chapter 1: Morning", ["Anna opened the shutters.", "The ferry was late again."]),
             ("Chapter 2: Été", ["« Bonjour », dit-il — à midi.", "She did not answer."])]
@@ -568,6 +569,42 @@ def t_epub_and_footnote(manifest, book, dialogs):
         win.close()
 
 
+@item("OpenDocument manuscript, and an e-book page left out in the editor")
+def t_odt_and_skip(manifest, book, dialogs):
+    folder = os.path.dirname(manifest)
+    odt_path = os.path.join(folder, "Le livre – été.odt")
+    book_odt(odt_path, CHAPTERS)
+    epub_path = os.path.join(folder, "Le livre avec page de titre.epub")
+    book_epub(epub_path, CHAPTERS, front=["Le livre", "Copyright 2026."])
+    target = os.path.join(folder, "manifest – e-book.json")
+    root, win = new_window()
+    try:
+        win.manifest_var.set(manifest)
+        win.manuscript_var.set(odt_path)
+        run_and_wait(root, win)
+        assert report_text(win).rstrip().endswith("RESULT: PASS"), report_text(win)[-200:]
+        win.manuscript_var.set(epub_path)
+        run_and_wait(root, win)
+        assert report_text(win).rstrip().endswith("RESULT: DIFFERENCES"), report_text(win)[-200:]
+        win.open_manifest_editor(True)
+        editor = win.editor
+        editor.skip_var.set("front.xhtml")
+        root.update()
+        assert editor.draft.epub_skip == ["front.xhtml"], editor.draft.epub_skip
+        dialogs.save_answer = target
+        editor.save()
+        assert os.path.exists(target), "manifest not saved"
+        assert win.manifest_var.get() == target, win.manifest_var.get()
+        run_and_wait(root, win)
+        text = report_text(win)
+        assert text.rstrip().endswith("RESULT: PASS (LIMITED COVERAGE)"), text[-200:]
+        assert "front.xhtml" in text, "left-out page not named"
+        os.remove(target)
+        return ".odt PASS; title page left out in the editor gave PASS (LIMITED COVERAGE)"
+    finally:
+        win.close()
+
+
 def main():
     print(f"Publishing Checker {__version__} - real window self-test")
     print(f"System: {platform.system()} {platform.release()} ({platform.version()}), "
@@ -583,7 +620,7 @@ def main():
         for test in (t_window, t_invalid_then_valid, t_responsive, t_copy, t_save,
                      t_changed_after, t_changed_during, t_paths_changed, t_close,
                      t_marks_and_navigator, t_find_copy_zoom, t_manifest_editor,
-                     t_welcome_and_map, t_epub_and_footnote):
+                     t_welcome_and_map, t_epub_and_footnote, t_odt_and_skip):
             test(manifest, book, dialogs)
     finally:
         dialogs.restore()

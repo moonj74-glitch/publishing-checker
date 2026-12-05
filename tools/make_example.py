@@ -9,6 +9,8 @@ approved chapters, plus two assembled manuscripts:
   layout: heading styles and a double space, which the check ignores);
 - assembled_clean.epub is the same book as an e-book (one XHTML document per
   chapter), as readers would get it; it also passes;
+- assembled_clean.odt is the same book saved as an OpenDocument text file
+  (LibreOffice's own format); it also passes;
 - assembled_with_problems.txt has exactly four planted problems, made below
   from the approved text: a duplicated paragraph, a dash changed to a hyphen
   in the protected chapter 2, a missing paragraph in chapter 3, and chapters 2
@@ -27,6 +29,7 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 from tests.docx_builder import make_docx, para  # noqa: E402
 from tests.epub_builder import book_epub  # noqa: E402
+from tests.odt_builder import book_odt  # noqa: E402
 
 EXAMPLE = os.path.join(os.path.dirname(HERE), "example")
 
@@ -116,6 +119,7 @@ def main():
     clean[1] = clean[1].replace("did. Gulls", "did.  Gulls")
     make_docx(os.path.join(EXAMPLE, "assembled_clean.docx"), clean)
     book_epub(os.path.join(EXAMPLE, "assembled_clean.epub"), CHAPTERS)
+    book_odt(os.path.join(EXAMPLE, "assembled_clean.odt"), CHAPTERS)
     write_text(os.path.join(EXAMPLE, "assembled_with_problems.txt"),
                [line for heading, body in problems() for line in [heading] + body])
     print("Example files written.")
