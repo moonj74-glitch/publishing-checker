@@ -82,7 +82,7 @@ the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KN
 | 1.7.0 | PR #5, same branch | 1.6.0 plus EPUB checking (`7325158`): the finished e-book checked against the approved chapters, an EPUB edition in the example, a 14th self-test item; a note explaining a contents page in an EPUB's reading order (`2f1b84c`); the window guide's footnote/e-book tips, scrollbar and aligned table (`8ddf5f2`). Candidate `284c1dc`, ZIP SHA-256 `c68e68d5...44a5`; superseded by 1.7.1. |
 | 1.7.1 | PR #5, same branch (ready for review, not merged) | 1.7.0 plus files made by real programs (pandoc, LibreOffice) as test fixtures, and a display-only label for differences that are only quote marks, apostrophes, dashes or ellipses. Results unchanged. Candidate `feca684`; superseded by 1.8.0 if Jason takes it. |
 | **1.8.0** | branch `claude/publishing-checker-dec5` (made from PR #5's tip `feca684`; no PR yet, not merged) | 1.7.1 plus three items from the "Later" list: `.odt` files (chapters or manuscript), Strict Open XML `.docx`, and the manifest setting `epub_skip_documents` with its editor field. Results for files and manifests that worked before are unchanged. Release candidate, waiting for Jason's choice of branch and Windows verification. |
-| **1.9.0** | branch `claude/pc-ai-checks` (made from 1.8.0's tip `1bad8a8`; no PR yet, not merged) | 1.8.0 plus the optional AI review (`python -m publishing_checker.ai_review`, `AI Review.bat`). Check results unchanged; the AI review uses Jason's Anthropic API credits and needs `pip install anthropic` and a key or `ant auth login`. Not tried against the live API from here (no key in the build machine). |
+| **1.9.0** | branch `claude/pc-ai-checks` (made from 1.8.0's tip `1bad8a8`; no PR yet, not merged) | 1.8.0 plus the optional AI review (`python -m publishing_checker.ai_review`, `AI Review.bat`). Check results unchanged; the AI review uses Jason's Anthropic API credits and needs `pip install anthropic` and a key in `BACKGROUND_ANTHROPIC_API_KEY` (never `ANTHROPIC_API_KEY`: system-wide, it would make Claude Code bill API credits). Not tried against the live API from here (no key in the build machine). |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session
 type (HTTP 403), and publication must follow Windows verification of the exact candidate anyway.
@@ -204,8 +204,8 @@ Windows: `py -3 -B -m unittest discover -s tests -t .` and `py -3 -B tools\gui_s
 
 Measured 2026-12-11 on Linux (shared cloud machine):
 
-- Full suite, 477 tests (21 new in `tests/test_ai_review.py`), `-W error::ResourceWarning`: OK on
-  Python 3.10.20, 3.11, 3.12, 3.13 and 3.14.6; 7-9 skips. The real-SDK request test ran on 3.13
+- Full suite, 478 tests (22 new in `tests/test_ai_review.py`), `-W error::ResourceWarning`: OK on
+  Python 3.10.20, 3.11, 3.12, 3.13 and 3.14.6; 7-10 skips. The real-SDK tests ran on 3.13
   (anthropic 2.20.0 with httpx2 and a mock transport; no network) and is skipped elsewhere.
 - Real-window self-test 15/15 on Tk 8.6 and Tk 9.0; examples PASS/PASS/PASS/DIFFERENCES;
   benchmark nine scenarios CORRECT. The AI review was not run against the live API.

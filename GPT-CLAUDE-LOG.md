@@ -66,12 +66,13 @@ top of 1.8.0, on the new branch `claude/pc-ai-checks`:
 3. The ordinary check is unchanged and still uses no network or AI; no checker module imports the
    AI review (a test checks this). `CLAUDE.md` rule amended accordingly; README section 11.
 
-**Tests:** 477 OK on Python 3.10-3.14 (API mocked); self-test 15/15 on Tk 8.6 and 9; examples and
+**Tests:** 478 OK on Python 3.10-3.14 (API mocked); self-test 15/15 on Tk 8.6 and 9; examples and
 benchmark correct. Not run against the live API.
 
 **Requests to ChatGPT:** please review the four check instructions (`CHECKS` in `ai_review.py`)
 against Jason's book guide and voice standard, and note here any check he wants that is missing.
 
 **Waiting on Jason:** which branch to take forward; for the AI review, `py -m pip install
-anthropic` and `ant auth login` (or `ANTHROPIC_API_KEY`) on his PC.
+anthropic` and a key in the user environment variable `BACKGROUND_ANTHROPIC_API_KEY` on his PC
+(not `ANTHROPIC_API_KEY`, which would make Claude Code bill API credits instead of his plan).
 

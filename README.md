@@ -653,9 +653,12 @@ hand", so an invented quote cannot pass as real.
 
 1. In a Command Prompt: `py -m pip install anthropic` (the official Anthropic library; the
    ordinary check still needs nothing extra).
-2. Sign in to the Anthropic API: `ant auth login` (opens the browser; this is your Claude
-   Console account, which is separate from claude.ai), **or** set the environment variable
-   `ANTHROPIC_API_KEY` to an API key from the Claude Console. The program never stores the key.
+2. Make an API key in the Claude Console (console.anthropic.com, your API account, which is
+   separate from claude.ai) and put it in a user environment variable named
+   **`BACKGROUND_ANTHROPIC_API_KEY`** (Windows: Start, type "environment variables", "Edit
+   environment variables for your account", New). Use this name, **not** `ANTHROPIC_API_KEY`: a
+   system-wide `ANTHROPIC_API_KEY` would make Claude Code on the same PC bill your API credits
+   instead of your Claude plan. The program never stores the key.
 
 ### Running it
 

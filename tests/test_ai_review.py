@@ -150,7 +150,7 @@ class AIReviewTests(unittest.TestCase):
         self.assertEqual([o.status for o in review.outcomes], ["refused", "incomplete", "failed"])
         self.assertIn("cyber", review.outcomes[0].message)
         self.assertIn("output limit", review.outcomes[1].message)
-        self.assertIn("ANTHROPIC_API_KEY", review.outcomes[2].message)
+        self.assertIn("BACKGROUND_ANTHROPIC_API_KEY", review.outcomes[2].message)
         self.assertEqual(review.exit_code, ai.EXIT_ERROR)
 
     def test_fallback_model_answer_is_priced_and_named(self):
@@ -193,7 +193,7 @@ class CommandLineTests(unittest.TestCase):
 
     def test_dry_run_needs_no_sdk_no_key_and_sends_nothing(self):
         with mock.patch.dict(sys.modules, {"anthropic": None}), \
-                mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}):
+                mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "", ai.KEY_VARIABLE: ""}):
             code, out, err = self.run_main([self.path, "--dry-run"])
         self.assertEqual(code, 0)
         self.assertIn("nothing was sent", out)
@@ -289,6 +289,13 @@ if anthropic is not None:   # newer SDKs ship httpx2, older ones httpx
             break
         except ImportError:
             pass
+
+
+@unittest.skipIf(anthropic is None, "the Anthropic SDK is not installed (optional)")
+class KeyTests(unittest.TestCase):
+    def test_background_key_is_used(self):
+        with mock.patch.dict(os.environ, {ai.KEY_VARIABLE: "bg-key-not-real", "ANTHROPIC_API_KEY": "other"}):
+            self.assertEqual(ai.make_client().api_key, "bg-key-not-real")
 
 
 @unittest.skipIf(anthropic is None or httpx is None, "the Anthropic SDK is not installed (optional)")
