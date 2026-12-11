@@ -1,0 +1,329 @@
+"""The optional AI review (publishing_checker/ai_review.py), with the API mocked.
+
+No test sends anything over the network or needs an API key. The last class
+uses the real Anthropic SDK with a fake HTTP transport when the SDK is
+installed, so the request the SDK would send is checked; it is skipped
+otherwise (the checker itself needs only the standard library)."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+from publishing_checker import ai_review as ai
+
+BOOK = [
+    "Chapter 1: The Harbor",
+    "Mara Quill was born in 1931 in the town of Saltmarsh.",
+    "Her brother Jonah kept the lighthouse for forty years.",
+    "Chapter 2: The Letter",
+    "In 1929, when Mara was twelve, the letter arrived.",
+    "Jonah kept the light for thirty years, the town said.",
+]
+
+
+def write_book(folder: str, paragraphs=BOOK, name="book.txt") -> str:
+    path = os.path.join(folder, name)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n\n".join(paragraphs) + "\n")
+    return path
+
+
+def usage(inp=100, out=200, written=0, read=0):
+    return SimpleNamespace(input_tokens=inp, output_tokens=out,
+                           cache_creation_input_tokens=written, cache_read_input_tokens=read)
+
+
+def answer(findings, summary="ok", stop="end_turn", model=ai.DEFAULT_MODEL, u=None):
+    text = json.dumps({"findings": findings, "summary": summary})
+    return SimpleNamespace(model=model, stop_reason=stop, stop_details=None,
+                           usage=u or usage(), content=[SimpleNamespace(type="text", text=text)])
+
+
+class FakeClient:
+    """Stands in for anthropic.Anthropic(): records requests, returns queued answers."""
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.requests = []
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._create))
+
+    def _create(self, **params):
+        self.requests.append(params)
+        item = self.answers.pop(0)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+FINDING = {"paragraph": 5, "quote": "In 1929, when Mara was twelve", "severity": "high",
+           "issue": "Mara was born in 1931 (paragraph 2), so she cannot be twelve in 1929.",
+           "suggestion": "Check her birth year or the date of the letter."}
+
+
+class AIReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = write_book(self.tmp.name)
+        self.book = ai.read_book(self.path)
+
+    def test_reads_book_with_checker_readers(self):
+        self.assertEqual(len(self.book.paragraphs), 6)
+        self.assertIn("[P5] In 1929", self.book.numbered_text())
+        self.assertEqual(len(self.book.sha256), 64)
+
+    def test_findings_parsed_sorted_and_quotes_verified(self):
+        invented = dict(FINDING, paragraph=3, severity="low", quote="a sentence that is not in the book")
+        client = FakeClient(answer([invented, FINDING]))
+        review = ai.run_review(self.book, None, ["consistency"], client=client)
+        out = review.outcomes[0]
+        self.assertEqual(out.status, "done")
+        self.assertEqual([f.severity for f in out.findings], ["high", "low"])
+        self.assertTrue(out.findings[0].quote_found)
+        self.assertFalse(out.findings[1].quote_found)
+        text = ai.render(review)
+        self.assertIn("NOT FOUND in the manuscript", text)
+        self.assertIn("[C1] HIGH - paragraph 5", text)
+        self.assertTrue(text.rstrip().endswith("advisory only"))
+        self.assertEqual(review.exit_code, ai.EXIT_DONE)
+
+    def test_request_shape_caches_manuscript_and_asks_for_json(self):
+        client = FakeClient(answer([]), answer([]))
+        ai.run_review(self.book, "Rule 1: no forced endings.", ["consistency", "voice"], client=client)
+        first, second = client.requests
+        self.assertEqual(first["model"], "claude-opus-5-5")
+        self.assertEqual(first["fallbacks"], "default")
+        self.assertEqual(first["betas"], [ai.BETA_FALLBACK])
+        self.assertEqual(first["output_config"]["format"]["type"], "json_schema")
+        self.assertEqual(first["output_config"]["effort"], "medium")
+        self.assertNotIn("thinking", first)            # adaptive thinking is the default
+        self.assertNotIn("temperature", first)
+        shared1 = first["messages"][0]["content"][0]
+        shared2 = second["messages"][0]["content"][0]
+        self.assertEqual(shared1, shared2)               # identical prefix -> cache reads
+        self.assertEqual(shared1["cache_control"], {"type": "ephemeral"})
+        self.assertIn("<style_guide>", shared1["text"])
+        self.assertIn("Voice and style guide", second["messages"][0]["content"][1]["text"])
+        self.assertEqual(first["system"], second["system"])
+
+    def test_haiku_has_no_fallbacks(self):
+        client = FakeClient(answer([], model="claude-haiku-5-5"))
+        ai.run_review(self.book, None, ["notes"], model="claude-haiku-5-5", client=client)
+        self.assertNotIn("fallbacks", client.requests[0])
+        self.assertNotIn("betas", client.requests[0])
+
+    def test_cap_stops_requests_before_they_are_sent(self):
+        one = ai.request_maximum(ai.DEFAULT_MODEL, ai.shared_tokens(self.book, None) + 400)
+        expensive = answer([], u=usage(inp=0, out=int(one * 1_000_000 / 20) + 10))
+        client = FakeClient(expensive, answer([]))
+        review = ai.run_review(self.book, None, ["consistency", "claims", "notes"],
+                               cap=one * 1.5, client=client)
+        self.assertEqual(len(client.requests), 1)
+        self.assertEqual([o.status for o in review.outcomes], ["done", "skipped (cap)", "skipped (cap)"])
+        self.assertLessEqual(review.spent, one * 1.5)
+        self.assertEqual(review.exit_code, ai.EXIT_PARTIAL)
+
+    def test_cap_below_one_request_refuses_without_client(self):
+        with self.assertRaises(ai.ReviewError):
+            ai.run_review(self.book, None, ["consistency"], cap=0.01, client=None)
+
+    def test_refusal_max_tokens_and_api_errors_are_reported(self):
+        refused = SimpleNamespace(model=ai.DEFAULT_MODEL, stop_reason="refusal",
+                                  stop_details=SimpleNamespace(category="cyber"), usage=usage(), content=[])
+        cut = SimpleNamespace(model=ai.DEFAULT_MODEL, stop_reason="max_tokens", stop_details=None,
+                              usage=usage(), content=[SimpleNamespace(type="text", text='{"findings": [')])
+
+        class AuthenticationError(Exception):
+            pass
+
+        client = FakeClient(refused, cut, AuthenticationError("bad key"))
+        review = ai.run_review(self.book, None, ["consistency", "claims", "notes"], client=client)
+        self.assertEqual([o.status for o in review.outcomes], ["refused", "incomplete", "failed"])
+        self.assertIn("cyber", review.outcomes[0].message)
+        self.assertIn("output limit", review.outcomes[1].message)
+        self.assertIn("ANTHROPIC_API_KEY", review.outcomes[2].message)
+        self.assertEqual(review.exit_code, ai.EXIT_ERROR)
+
+    def test_fallback_model_answer_is_priced_and_named(self):
+        client = FakeClient(answer([FINDING], model="claude-opus-4-8", u=usage(inp=1_000_000, out=0)))
+        review = ai.run_review(self.book, None, ["claims"], client=client)
+        self.assertAlmostEqual(review.spent, 5.00)
+        self.assertIn("answered by claude-opus-4-8", ai.render(review))
+
+    def test_actual_cost_counts_cache(self):
+        cost = ai.actual_cost("claude-opus-5-5", usage(inp=0, out=0, written=1_000_000, read=1_000_000))
+        self.assertAlmostEqual(cost, 4.00 * 1.25 + 4.00 * 0.10)
+
+    def test_markup_in_model_text_is_escaped(self):
+        bad = dict(FINDING, issue="line one‮evil\x1b[31m")
+        review = ai.run_review(self.book, None, ["consistency"], client=FakeClient(answer([bad])))
+        text = ai.render(review)
+        self.assertNotIn("‮", text)
+        self.assertNotIn("\x1b", text)
+
+    def test_too_long_manuscript_is_refused(self):
+        with mock.patch.object(ai, "MAX_INPUT_TOKENS", 10):
+            with self.assertRaises(ai.ReviewError):
+                ai.run_review(self.book, None, ["consistency"], client=FakeClient())
+
+
+class CommandLineTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = write_book(self.tmp.name)
+
+    def run_main(self, argv, client=None, stdin_tty=False):
+        out, err = io.StringIO(), io.StringIO()
+        fake_stdin = mock.Mock()
+        fake_stdin.isatty.return_value = stdin_tty
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                mock.patch.object(sys, "stdin", fake_stdin):
+            code = ai.main(argv, client=client)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_dry_run_needs_no_sdk_no_key_and_sends_nothing(self):
+        with mock.patch.dict(sys.modules, {"anthropic": None}), \
+                mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": ""}):
+            code, out, err = self.run_main([self.path, "--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertIn("nothing was sent", out)
+        self.assertIn("voice check was left out", err)
+
+    def test_without_yes_and_without_a_console_nothing_is_spent(self):
+        client = FakeClient()
+        code, out, err = self.run_main([self.path], client=client)
+        self.assertEqual(code, ai.EXIT_ERROR)
+        self.assertEqual(client.requests, [])
+        self.assertIn("--yes", err)
+
+    def test_question_answered_no(self):
+        client = FakeClient()
+        with mock.patch("builtins.input", return_value="n"):
+            code, out, err = self.run_main([self.path], client=client, stdin_tty=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(client.requests, [])
+        self.assertIn("Nothing was spent", out)
+
+    def test_background_run_with_yes_and_saved_review(self):
+        client = FakeClient(answer([FINDING]), answer([]), answer([]))
+        target = os.path.join(self.tmp.name, "out", "review.txt")
+        os.makedirs(os.path.dirname(target))
+        if os.name != "nt":
+            os.chmod(os.path.dirname(target), 0o700)
+        code, out, err = self.run_main([self.path, "--yes", "--save-report", target], client=client)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(len(client.requests), 3)
+        self.assertIn("Review saved to", err)
+        self.assertIn("In 1929, when Mara was twelve", pathlib.Path(target).read_text(encoding="utf-8"))
+
+    def test_review_never_saved_over_the_manuscript(self):
+        client = FakeClient(answer([]), answer([]), answer([]))
+        txt = os.path.join(self.tmp.name, "book.txt")
+        code, out, err = self.run_main([txt, "--yes", "--save-report", txt, "--overwrite-report"],
+                                       client=client)
+        self.assertEqual(code, ai.EXIT_ERROR)
+        self.assertIn("NOT SAVED", err)
+        self.assertEqual(pathlib.Path(txt).read_text(encoding="utf-8").split("\n\n")[0], BOOK[0])
+
+    def test_bad_arguments(self):
+        for argv in ([self.path, "--checks", "spelling"], [self.path, "--max-dollars", "0"],
+                     [self.path, "--max-dollars", "500"]):
+            code, out, err = self.run_main(argv + ["--dry-run"])
+            self.assertEqual(code, ai.EXIT_ERROR, argv)
+
+    def test_unreadable_manuscript(self):
+        code, out, err = self.run_main([os.path.join(self.tmp.name, "missing.docx"), "--dry-run"])
+        self.assertEqual(code, ai.EXIT_ERROR)
+        self.assertIn("could not be read", err)
+
+
+class LauncherTests(unittest.TestCase):
+    """Static checks of AI Review.bat (it runs on Windows)."""
+
+    def test_launcher(self):
+        path = pathlib.Path(ai.__file__).parent.parent / "AI Review.bat"
+        raw = path.read_bytes()
+        self.assertIn(b"\r\n", raw)
+        text = raw.decode("ascii")
+        self.assertIn('if not exist "publishing_checker\\ai_review.py"', text)
+        self.assertNotIn("--yes", text)          # the launcher always asks before spending
+        depth = 0
+        for line in text.splitlines():
+            stripped = line.strip()
+            if depth and stripped.lower().startswith("echo"):
+                self.assertNotIn(")", stripped)
+                self.assertNotIn("(", stripped)
+            elif not stripped.lower().startswith(("rem", "echo", "set /p")):
+                depth += stripped.count("(") - stripped.count(")")
+        self.assertEqual(depth, 0)
+
+
+class OrdinaryCheckUnchangedTests(unittest.TestCase):
+    def test_checker_modules_never_import_the_ai_review(self):
+        package = pathlib.Path(ai.__file__).parent
+        for source in package.glob("*.py"):
+            if source.name == "ai_review.py":
+                continue
+            self.assertNotIn("ai_review", source.read_text(encoding="utf-8"), source.name)
+
+
+try:
+    import anthropic  # noqa: F401
+except ImportError:   # the SDK is optional
+    anthropic = None
+httpx = None
+if anthropic is not None:   # newer SDKs ship httpx2, older ones httpx
+    for _name in ("httpx2", "httpx"):
+        try:
+            httpx = __import__(_name)
+            break
+        except ImportError:
+            pass
+
+
+@unittest.skipIf(anthropic is None or httpx is None, "the Anthropic SDK is not installed (optional)")
+class RealSDKRequestTests(unittest.TestCase):
+    """The real SDK builds and sends the request to a fake transport (no network)."""
+
+    def test_sdk_request_and_response(self):
+        seen = {}
+
+        def handler(request):
+            seen["url"] = str(request.url)
+            seen["headers"] = dict(request.headers)
+            seen["body"] = json.loads(request.content)
+            body = {"id": "msg_test", "type": "message", "role": "assistant",
+                    "model": "claude-opus-5-5", "stop_reason": "end_turn", "stop_sequence": None,
+                    "content": [{"type": "text", "text": json.dumps({"findings": [FINDING],
+                                                                     "summary": "One date problem."})}],
+                    "usage": {"input_tokens": 50, "output_tokens": 80,
+                              "cache_creation_input_tokens": 1000, "cache_read_input_tokens": 0}}
+            return httpx.Response(200, json=body)
+
+        http = httpx.Client(transport=httpx.MockTransport(handler))
+        self.addCleanup(http.close)
+        client = anthropic.Anthropic(api_key="test-key-not-real", http_client=http, max_retries=0)
+        with tempfile.TemporaryDirectory() as tmp:
+            book = ai.read_book(write_book(tmp))
+        review = ai.run_review(book, None, ["consistency"], client=client)
+        self.assertEqual(review.outcomes[0].status, "done", review.outcomes[0].message)
+        self.assertTrue(review.outcomes[0].findings[0].quote_found)
+        self.assertTrue(seen["url"].endswith("/v1/messages?beta=true") or "/v1/messages" in seen["url"])
+        self.assertIn(ai.BETA_FALLBACK, seen["headers"].get("anthropic-beta", ""))
+        self.assertEqual(seen["body"]["fallbacks"], "default")
+        self.assertEqual(seen["body"]["output_config"]["effort"], "medium")
+        self.assertGreater(review.spent, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,7 +14,11 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 
 ## Rules that do not change
 
-- Python standard library only. No network access at runtime, no AI service, no installer.
+- The check itself: Python standard library only. No network access at runtime, no AI service, no
+  installer. The optional AI review (1.9.0, `ai_review.py`, asked for by Jason on 2026-12-10 so his
+  monthly API credits get used) is a separate command: no checker module imports it, it never
+  changes a check result, it needs the `anthropic` package only for a real run, and its tests mock
+  the API. Never let the check depend on it.
 - Inputs are only read, never edited, renamed or moved. A report (or a manifest from the editor)
   is written only on request, never over an input (checked through links and alternative
   spellings), atomically when replacing, and an existing file is replaced only after explicit
@@ -58,6 +62,7 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 | `publishing_checker/manifest_builder.py`, `manifest_editor.py` | Manifest editor logic (draft, validation in plain words, relative paths, heading suggestions) and its window. |
 | `tests/fixtures/real_tools/`, `tools/make_real_tool_fixtures.py` | Files made by pandoc 3.1.3, LibreOffice 24.2 and Calibre 7.6 from the example story (Word, EPUB 2/3, curly quotes, real footnotes; the two `.odt` files by LibreOffice 26.2 on Windows, see `TOOLS.txt`) and a features chapter (lists, picture, table, quotation, footnote) and the developer tool that regenerates them (needs all three programs; the tests do not). Regenerating rewrites every file (new IDs and dates); commit only files whose content changed. Read only by `tests/test_real_tools.py`. |
 | `tools/gui_selftest.py` | Drives the real window (14 items). `tools/benchmark.py` times and verifies. `tools/make_example.py` writes the whole example (the story text lives there) and derives the problem manuscript's four planted problems in code. |
+| `publishing_checker/ai_review.py`, `AI Review.bat` | Optional AI review (1.9.0), advisory only: reads the manuscript with `readers.read_document`, sends it once per check (shared block with `cache_control` first, check instruction after; structured JSON output; server-side `fallbacks` on Opus/Sonnet) and lists findings. Every quote is looked up in the manuscript (`_quote_found`); a missing quote is marked. Spending cap: a request is sent only if spent + its highest possible cost (`request_maximum`) stays within `--max-dollars`. Without `--yes` it asks on a console and refuses otherwise. Saving goes through `save_report` with the manuscript and guide protected. Tests: `tests/test_ai_review.py` (fake client; one test through the real SDK with a mock HTTP transport, skipped without the SDK). |
 
 To recognise a new harmless Word element, add it to `METADATA_REASONS` **with its reason** and to
 the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KNOWN`,
@@ -76,6 +81,7 @@ the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KN
 | 1.7.0 | PR #5, same branch | 1.6.0 plus EPUB checking (`7325158`): the finished e-book checked against the approved chapters, an EPUB edition in the example, a 14th self-test item; a note explaining a contents page in an EPUB's reading order (`2f1b84c`); the window guide's footnote/e-book tips, scrollbar and aligned table (`8ddf5f2`). Candidate `284c1dc`, ZIP SHA-256 `c68e68d5...44a5`; superseded by 1.7.1. |
 | 1.7.1 | PR #5, same branch (`feca684`) | 1.7.0 plus files made by real programs (pandoc, LibreOffice, Calibre) as test fixtures, and a display-only label for differences that are only quote marks, apostrophes, dashes or ellipses. Results unchanged. Automated Windows checks passed 2026-11-21 (see "Evidence for 1.7.1 on Windows"); Jason's hand checks not done. Superseded by 1.8.0 as the candidate. |
 | **1.8.0** | Same branch, **local commit only** (not pushed; Jason's go-ahead needed) | 1.7.1 plus `.odt` reading (approved chapters or manuscript; notes compare equal with Word's), two LibreOffice-made `.odt` fixtures, a faster heading check on clean books (`compare.py`, results unchanged), the curly-quote rule and the `epub_leave_out` manifest setting. Release candidate, waiting for push approval and Windows hand checks. |
+| **1.9.0** | branch `claude/pc-ai-checks` (made from 1.8.0's tip `1bad8a8`; no PR yet, not merged) | 1.8.0 plus the optional AI review (`python -m publishing_checker.ai_review`, `AI Review.bat`). Check results unchanged; the AI review uses Jason's Anthropic API credits and needs `pip install anthropic` and a key or `ant auth login`. Not tried against the live API from here (no key in the build machine). |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session
 type (HTTP 403), and publication must follow Windows verification of the exact candidate anyway.
@@ -174,6 +180,16 @@ pull request and the release notes (it cannot be written into the commit it is b
    text, make the paragraph NOT_CHECKED. Not done: per-section expectations (which page shows
    which head); Word STYLEREF results are trusted as the heading Word fills in.
 
+### What `claude/pc-ai-checks` adds (1.9.0)
+
+14. **Optional AI review** (`ai_review.py`): checks `consistency`, `claims`, `voice` (needs
+    `--guide`) and `notes`; options `--model`, `--effort`, `--max-dollars` (default 5, at most 100),
+    `--dry-run`, `--yes`, `--save-report`, `--overwrite-report`. Exit 0 done, 1 partial (a check
+    skipped by the cap, declined or cut short), 2 error. Output is labelled advisory; model text
+    goes through `safe_text`. `AI Review.bat` asks for paths and the cap and never passes `--yes`.
+    Prices and model names are in `PRICES` at the top of the module; update them when the API's
+    prices change. Fallback answers are priced at the fallback rate (`FALLBACK_PRICE`).
+
 ## Commands (repository folder)
 
 ```
@@ -183,6 +199,7 @@ python3 -B tools/benchmark.py                                             # timi
 python3 -B -m publishing_checker example/manifest.json example/assembled_clean.docx           # PASS, exit 0
 python3 -B -m publishing_checker example/manifest.json example/assembled_clean.epub           # PASS, exit 0
 python3 -B -m publishing_checker example/manifest.json example/assembled_with_problems.txt    # DIFFERENCES (4), exit 1
+python3 -B -m publishing_checker.ai_review example/assembled_clean.docx --dry-run            # AI review plan, sends nothing
 ```
 
 Build machine notes (containers are replaced between sessions; reinstall as needed): Tk 8.6.14 for
@@ -192,6 +209,16 @@ then `uv python find 3.14`). Start the virtual display with `xvfb-run -a` in the
 test. Screenshots for visual review: `import -window root -crop WxH+X+Y out.png` (ImageMagick)
 inside the same `xvfb-run`; run such scratch scripts with `-B` so no `__pycache__` is left. On
 Windows: `py -3 -B -m unittest discover -s tests -t .` and `py -3 -B tools\gui_selftest.py`.
+
+## Evidence for 1.9.0 (Linux only)
+
+Measured 2026-12-11 on Linux (shared cloud machine):
+
+- Full suite, 477 tests (21 new in `tests/test_ai_review.py`), `-W error::ResourceWarning`: OK on
+  Python 3.10.20, 3.11, 3.12, 3.13 and 3.14.6; 7-9 skips. The real-SDK request test ran on 3.13
+  (anthropic 2.20.0 with httpx2 and a mock transport; no network) and is skipped elsewhere.
+- Real-window self-test 15/15 on Tk 8.6 and Tk 9.0; examples PASS/PASS/PASS/DIFFERENCES;
+  benchmark nine scenarios CORRECT. The AI review was not run against the live API.
 
 ## Evidence for 1.8.0 (Windows, automated only)
 
