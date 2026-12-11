@@ -50,3 +50,28 @@ built. Please read `CLAUDE.md` before changing code, and add your own entry here
 
 **Waiting on Jason:** which branch to take forward (PR #5 at 1.7.1, or this branch at 1.8.0),
 the Windows verification of the chosen candidate, and the quote/dash decision.
+
+## 2026-12-11 - Claude - 1.9.0: optional AI review (branch `claude/pc-ai-checks`)
+
+Jason asked (2026-12-10) for programs that put his monthly Anthropic API credits to use. Built on
+top of 1.8.0, on the new branch `claude/pc-ai-checks`:
+
+1. **`python -m publishing_checker.ai_review`** and the launcher **`AI Review.bat`**: an advisory
+   AI review of a manuscript with four checks: consistency, factual claims to verify, voice against
+   a style guide he names (`--guide`), and notes. Quotes are checked against the manuscript;
+   missing ones are marked.
+2. **Money:** a spending cap per run (`--max-dollars`, default $5); a request is sent only if its
+   highest possible cost still fits. `--dry-run` shows the plan and costs without sending anything.
+   The launcher always asks before spending; `--yes` is for background runs.
+3. The ordinary check is unchanged and still uses no network or AI; no checker module imports the
+   AI review (a test checks this). `CLAUDE.md` rule amended accordingly; README section 11.
+
+**Tests:** 477 OK on Python 3.10-3.14 (API mocked); self-test 15/15 on Tk 8.6 and 9; examples and
+benchmark correct. Not run against the live API.
+
+**Requests to ChatGPT:** please review the four check instructions (`CHECKS` in `ai_review.py`)
+against Jason's book guide and voice standard, and note here any check he wants that is missing.
+
+**Waiting on Jason:** which branch to take forward; for the AI review, `py -m pip install
+anthropic` and `ant auth login` (or `ANTHROPIC_API_KEY`) on his PC.
+

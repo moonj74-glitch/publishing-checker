@@ -18,6 +18,11 @@ It never edits, renames or moves your files, and it writes only when you save a 
 manifest. It runs entirely on your computer: no internet, no AI service, no cost per check. It
 needs only Python (standard library, nothing extra to install).
 
+Separately, an **optional AI review** (section 11) can send a manuscript to Claude to look for
+consistency problems, claims to verify, departures from your style guide and notes problems. It
+is a different command, uses your Anthropic API credits, is advisory only, and never changes the
+result of the check above.
+
 > The checker compares **main-body text and Word footnotes/endnotes**. A PASS does not certify formatting, factual
 > accuracy, that you listed the right source versions, or that the book is ready to publish.
 > Content it does not read (headers/footers, comments, pictures and text inside them) is named in
@@ -627,6 +632,71 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
 - The window's visual appearance and the native file dialogs have not been visually verified.
   See "Verified on Windows" above for what has been checked.
 
+## 11. Optional AI review (uses your API credits)
+
+The AI review reads a manuscript with the checker's own readers and asks Claude to point out:
+
+| Check | What it looks for |
+|---|---|
+| `consistency` | Names, dates, ages, numbers, timelines, terms and cross-references that disagree within the book, and a story or quotation told twice. |
+| `claims` | Specific factual claims (dates, statistics, quotations, historical or scientific statements) that look wrong, are stated too confidently, or have no note, and what to verify. It flags them for checking; it does not settle them. |
+| `voice` | Passages that break the rules of a style guide you name (for example your book guide or voice standard). Needs `--guide`. |
+| `notes` | Note markers without notes (and the reverse), numbering gaps, notes that do not support their sentence, incomplete or inconsistent citations, and quotations or statistics with no note. |
+
+It is **advisory only**: nothing it says is a PASS or a failure, it never edits a file, and the
+ordinary check (`Start Publishing Checker.bat`, `python -m publishing_checker`) does not use it
+and gives exactly the same results as before. Every quote Claude gives is looked up in the
+manuscript; a quote that is not there is marked "NOT FOUND in the manuscript: check this item by
+hand", so an invented quote cannot pass as real.
+
+### Setup (once)
+
+1. In a Command Prompt: `py -m pip install anthropic` (the official Anthropic library; the
+   ordinary check still needs nothing extra).
+2. Sign in to the Anthropic API: `ant auth login` (opens the browser; this is your Claude
+   Console account, which is separate from claude.ai), **or** set the environment variable
+   `ANTHROPIC_API_KEY` to an API key from the Claude Console. The program never stores the key.
+
+### Running it
+
+- Double-click **`AI Review.bat`**, drag the manuscript (and, if you want the voice check, your
+  style guide) into the window, and type the most you want to spend (Enter means $5). It shows the
+  plan and the most it can cost, and asks before anything is sent.
+- Command line, for example:
+
+  ```
+  py -3 -B -m publishing_checker.ai_review MyBook.docx --guide "Book Guide.docx" --dry-run
+  py -3 -B -m publishing_checker.ai_review MyBook.docx --guide "Book Guide.docx" --max-dollars 10
+  ```
+
+- In the background (no question asked, for example from Task Scheduler), add `--yes` and save
+  the review to a file: `... MyBook.docx --yes --max-dollars 10 --save-report review.txt`.
+
+Options: `--checks consistency,claims,voice,notes` (default: all; `voice` is left out without
+`--guide`), `--model` (default `claude-opus-5-5`; `claude-sonnet-5-5` and `claude-haiku-5-5` cost
+less), `--effort low|medium|high|xhigh|max` (default `medium`; higher is more thorough and costs
+more), `--max-dollars` (default 5, at most 100), `--dry-run`, `--yes`, `--save-report`,
+`--overwrite-report`. The review is saved with the same protections as checker reports (never over
+the manuscript or the guide, and not if the manuscript changed during the review).
+
+### Money
+
+- One request is sent per check; the manuscript is sent once per check, and from the second check
+  on it is read from the API's cache at a tenth of the price.
+- **Spending cap:** before every request the program adds the most that request could cost (all
+  input at the cache-writing price, every allowed answer token used) to what has been spent. If
+  that would go over `--max-dollars`, the request is not sent and the review says which checks
+  were skipped. The real cost is shown for each check and in total.
+- `--dry-run` shows the requests and the expected and highest costs without sending anything and
+  without a key. For the example manuscript (25 paragraphs, three checks) it shows about $0.25
+  expected and at most $0.41 per request.
+- If a check is declined by the API's safety filter, it is retried automatically on an older
+  Claude model (the API's "fallbacks" setting), and the review names the model that answered.
+- The largest manuscript it sends is about 850,000 tokens (roughly 2.5 million characters).
+
+Exit status: 0 all requested checks done, 1 some checks skipped, declined or cut short, 2 error.
+The last line is `AI REVIEW: n item(s), advisory only`.
+
 ## Files
 
 | Path | Purpose |
@@ -643,6 +713,7 @@ files, closing mid-check, Unicode and long paths, cloud-storage files, the manif
 | `CLAUDE.md` | Project status, scope, commands and evidence for maintainers (and AI assistants). |
 | `AGENTS.md`, `GPT-CLAUDE-LOG.md` | Instructions for AI coding assistants, and the shared log between Claude Code and ChatGPT. |
 | `Start Publishing Checker.bat`, `Run Example Check.bat` | Double-click launchers for Windows. |
+| `publishing_checker/ai_review.py`, `AI Review.bat` | The optional AI review (section 11) and its launcher. |
 
 
 ## Security limits (1.3.2, revised in 1.4.0)
