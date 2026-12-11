@@ -19,8 +19,9 @@ charged as a cache write, every allowed output token used) to what has been
 spent; if that would pass the cap, the request is not sent. ``--dry-run``
 shows the requests and the costs without sending anything and without a key.
 
-The API key is read by the Anthropic SDK from the environment
-(``ANTHROPIC_API_KEY``) or from an ``ant auth login`` profile. It is never
+The API key is read from the environment variable
+``BACKGROUND_ANTHROPIC_API_KEY`` (when it is not set, the Anthropic SDK looks
+for its usual credentials). It is never
 written anywhere by this program. The SDK (``pip install anthropic``) is
 needed only for a real run; the dry run and the tests work without it.
 """
@@ -51,6 +52,9 @@ FALLBACK_PRICE = (5.00, 25.00)
 FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}   # server-side fallbacks exist for these
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_CAP = 5.00
+# The key for these background programs has its own name, so that a system-wide
+# ANTHROPIC_API_KEY never makes Claude Code on the same PC bill API credits.
+KEY_VARIABLE = "BACKGROUND_ANTHROPIC_API_KEY"
 HIGHEST_CAP = 100.00
 DEFAULT_EFFORT = "medium"
 MAX_OUTPUT_TOKENS = 16000            # per request, thinking included
@@ -310,7 +314,8 @@ def make_client():
     except ImportError as exc:
         raise ReviewError("The Anthropic SDK is not installed. In a Command Prompt run: "
                           "py -m pip install anthropic") from exc
-    return anthropic.Anthropic()
+    key = os.environ.get(KEY_VARIABLE, "").strip()
+    return anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
 
 
 def _quote_found(book: Book, paragraph: int, quote: str) -> bool:
@@ -326,7 +331,7 @@ def _quote_found(book: Book, paragraph: int, quote: str) -> bool:
 def _api_error_text(exc: Exception) -> str:
     name = type(exc).__name__
     hints = {
-        "AuthenticationError": "the API key was not accepted (set ANTHROPIC_API_KEY, or run: ant auth login)",
+        "AuthenticationError": "the API key was not accepted (set BACKGROUND_ANTHROPIC_API_KEY to a key from the Claude Console)",
         "PermissionDeniedError": "the API key is not allowed to use this model",
         "RateLimitError": "the API is busy or your rate limit was reached; try again later",
         "APIConnectionError": "no connection to the API (check the internet connection)",
@@ -482,8 +487,8 @@ def build_parser() -> argparse.ArgumentParser:
                     "credits). Advisory only: it never changes a Publishing Checker result and "
                     "never edits a file.",
         epilog="Exit status: 0 = every check ran, 1 = some checks were skipped, refused or cut "
-               "off, 2 = nothing could be reviewed. The API key comes from ANTHROPIC_API_KEY or "
-               "an 'ant auth login' profile and is never saved by this program.")
+               "off, 2 = nothing could be reviewed. The API key comes from the environment variable "
+               "BACKGROUND_ANTHROPIC_API_KEY and is never saved by this program.")
     p.add_argument("manuscript", help="manuscript (.txt, .docx, .odt or .epub)")
     p.add_argument("--guide", metavar="FILE", help="style guide for the voice check (.txt, .docx or .odt)")
     p.add_argument("--checks", default="consistency,claims,voice,notes",
