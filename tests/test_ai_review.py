@@ -132,6 +132,60 @@ class AIReviewTests(unittest.TestCase):
         self.assertLessEqual(review.spent, one * 1.5)
         self.assertEqual(review.exit_code, ai.EXIT_PARTIAL)
 
+    def _error(self, name, status=None, cause=None):
+        exc = type(name, (Exception,), {})("trouble")
+        if status is not None:
+            exc.status_code = status
+        if cause is not None:
+            exc.__cause__ = type(cause, (Exception,), {})("no route")
+        return exc
+
+    def test_a_request_that_broke_off_counts_against_the_cap(self):
+        """Before: a timed-out or broken-off request counted $0, so every check was still sent
+        even though the API may have charged for each one."""
+        one = ai.request_maximum(ai.DEFAULT_MODEL, ai.shared_tokens(self.book, None) + 400)
+        client = FakeClient(self._error("APITimeoutError"), self._error("APIConnectionError"),
+                            answer([]), answer([]))
+        review = ai.run_review(self.book, None, ["consistency", "claims", "voice", "notes"],
+                               cap=one * 2.5, client=client)
+        self.assertEqual(len(client.requests), 2)
+        self.assertEqual([o.status for o in review.outcomes],
+                         ["failed", "failed", "skipped (cap)", "skipped (cap)"])
+        self.assertAlmostEqual(review.spent, one * 2)
+        self.assertIn("counted against the cap", review.outcomes[0].message)
+
+    def test_a_server_error_counts_against_the_cap(self):
+        one = ai.request_maximum(ai.DEFAULT_MODEL, ai.shared_tokens(self.book, None) + 400)
+        client = FakeClient(self._error("InternalServerError", status=500))
+        review = ai.run_review(self.book, None, ["consistency"], cap=one * 2, client=client)
+        self.assertAlmostEqual(review.spent, one)
+
+    def test_a_request_that_was_turned_away_costs_nothing(self):
+        turned_away = [self._error("RateLimitError", status=429), self._error("OverloadedError", status=529),
+                       self._error("ServiceUnavailableError", status=503), self._error("BadRequestError", status=400),
+                       self._error("APIConnectionError", cause="ConnectError"), self._error("AuthenticationError")]
+        client = FakeClient(*turned_away)
+        checks = ["consistency", "claims", "voice", "notes", "consistency", "claims"]
+        review = ai.run_review(self.book, None, checks, client=client)
+        self.assertEqual(len(client.requests), 6)
+        self.assertEqual(review.spent, 0)
+        self.assertTrue(all("counted against the cap" not in o.message for o in review.outcomes))
+
+    def test_the_client_does_not_retry_by_itself(self):
+        seen = []
+
+        class Spy:
+            def __init__(self, **kw):
+                seen.append(kw)
+        fake = SimpleNamespace(Anthropic=Spy)
+        with mock.patch.dict(sys.modules, {"anthropic": fake}), \
+                mock.patch.dict(os.environ, {ai.KEY_VARIABLE: "bg-key-not-real"}):
+            ai.make_client()
+        with mock.patch.dict(sys.modules, {"anthropic": fake}), \
+                mock.patch.dict(os.environ, {ai.KEY_VARIABLE: ""}):
+            ai.make_client()
+        self.assertEqual([kw.get("max_retries") for kw in seen], [0, 0])
+
     def test_cap_below_one_request_refuses_without_client(self):
         with self.assertRaises(ai.ReviewError):
             ai.run_review(self.book, None, ["consistency"], cap=0.01, client=None)

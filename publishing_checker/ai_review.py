@@ -315,7 +315,11 @@ def make_client():
         raise ReviewError("The Anthropic SDK is not installed. In a Command Prompt run: "
                           "py -m pip install anthropic") from exc
     key = os.environ.get(KEY_VARIABLE, "").strip()
-    return anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
+    # No retries inside the library: a retried request can be charged again without the
+    # cap ever seeing it. A failed check is reported and can be run again by hand.
+    if key:
+        return anthropic.Anthropic(api_key=key, max_retries=0)
+    return anthropic.Anthropic(max_retries=0)
 
 
 def _quote_found(book: Book, paragraph: int, quote: str) -> bool:
@@ -339,12 +343,40 @@ def _api_error_text(exc: Exception) -> str:
     return hints.get(name, f"{name}: {safe_text(str(exc))[:300]}")
 
 
-def run_one(client, book: Book, guide: str | None, check: str, model: str, effort: str) -> CheckOutcome:
+def cost_nothing(exc: Exception) -> bool:
+    """Was the request surely turned away before any work was done?
+
+    Too many requests, overloaded, a refused request, a bad key or no connection at all
+    cost nothing. A request that timed out, broke off or hit a server error may have been
+    charged, because the API can finish the work after the connection is gone.
+    """
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int) and status >= 400:
+        return status < 500 or status in (503, 529)
+    if type(exc).__name__ in ("AuthenticationError", "PermissionDeniedError", "BadRequestError",
+                              "NotFoundError", "RateLimitError"):
+        return True
+    return type(getattr(exc, "__cause__", None)).__name__ in ("ConnectError", "ConnectTimeout")
+
+
+def run_one(client, book: Book, guide: str | None, check: str, model: str, effort: str,
+            most: float = 0.0) -> CheckOutcome:
     outcome = CheckOutcome(check, "failed", model=model)
     try:
-        response = client.beta.messages.create(**request_params(book, guide, check, model, effort))
-    except Exception as exc:   # any API or network failure: report it, spend nothing more
+        params = request_params(book, guide, check, model, effort)
+    except Exception as exc:   # nothing was sent, so nothing was spent
+        outcome.message = f"The request could not be built: {type(exc).__name__}: {safe_text(str(exc))[:300]}"
+        return outcome
+    try:
+        response = client.beta.messages.create(**params)
+    except Exception as exc:   # any API or network failure: report it
         outcome.message = _api_error_text(exc)
+        if not cost_nothing(exc):
+            # The real cost never came back. Count the most this check could cost,
+            # so the cap still holds if the API charged for it.
+            outcome.cost = most
+            outcome.message += (f" The cost never came back, so the most this check could cost "
+                                f"(${most:.2f}) is counted against the cap.")
         return outcome
     outcome.model = getattr(response, "model", model) or model
     outcome.cost = actual_cost(outcome.model, getattr(response, "usage", None))
@@ -409,7 +441,7 @@ def run_review(book: Book, guide: str | None, checks: list[str], model: str = DE
             continue
         if progress:
             progress(f"Running the {CHECKS[check][0].lower()} check...")
-        review.outcomes.append(run_one(client, book, guide, check, model, effort))
+        review.outcomes.append(run_one(client, book, guide, check, model, effort, most=one))
     return review
 
 
