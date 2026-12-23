@@ -262,17 +262,17 @@ def expected_cost(model: str, shared_tokens: int, n_requests: int, max_output: i
 
 def actual_cost(model: str, usage) -> float:
     """Cost of a finished request from the usage the API returned."""
-    key = model if model in PRICES else None
-    if key is None:   # a fallback model answered
-        p_in, p_out = FALLBACK_PRICE
-    else:
-        p_in, p_out = PRICES[key]
-        if key == "claude-haiku-5-5" and (getattr(usage, "input_tokens", 0) or 0) > 100_000:
-            p_in, p_out = 0.50, 2.50
     tokens_in = getattr(usage, "input_tokens", 0) or 0
     written = getattr(usage, "cache_creation_input_tokens", 0) or 0
     read = getattr(usage, "cache_read_input_tokens", 0) or 0
     tokens_out = getattr(usage, "output_tokens", 0) or 0
+    key = model if model in PRICES else None
+    if key is None:   # a fallback model answered
+        p_in, p_out = FALLBACK_PRICE
+    else:
+        # The long-prompt price card depends on the whole prompt, cached parts included:
+        # usage.input_tokens alone counts only the uncached tokens after the cache breakpoint.
+        p_in, p_out = prices(key, tokens_in + written + read) if key == "claude-haiku-5-5" else PRICES[key]
     return (tokens_in * p_in + written * p_in * CACHE_WRITE + read * p_in * CACHE_READ
             + tokens_out * p_out) / 1_000_000
 

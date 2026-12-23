@@ -163,6 +163,31 @@ class AIReviewTests(unittest.TestCase):
         cost = ai.actual_cost("claude-opus-5-5", usage(inp=0, out=0, written=1_000_000, read=1_000_000))
         self.assertAlmostEqual(cost, 4.00 * 1.25 + 4.00 * 0.10)
 
+    def test_haiku_long_prompt_card_counts_cached_tokens(self):
+        # 250,000-token prompt, nearly all of it read from or written to the cache.
+        read = ai.actual_cost("claude-haiku-5-5", usage(inp=300, out=1000, read=250_000))
+        self.assertAlmostEqual(read, (300 * 0.50 + 250_000 * 0.50 * 0.10 + 1000 * 2.50) / 1e6)
+        written = ai.actual_cost("claude-haiku-5-5", usage(inp=300, out=0, written=250_000))
+        self.assertAlmostEqual(written, (300 * 0.50 + 250_000 * 0.50 * 1.25) / 1e6)
+        short = ai.actual_cost("claude-haiku-5-5", usage(inp=300, out=1000, read=50_000))
+        self.assertAlmostEqual(short, (300 * 0.10 + 50_000 * 0.10 * 0.10 + 1000 * 0.50) / 1e6)
+
+    def test_haiku_cap_holds_for_cached_long_manuscript(self):
+        path = write_book(self.tmp.name, [f"Paragraph {i} says something about the harbor light."
+                                          for i in range(12000)], name="long.txt")
+        book = ai.read_book(path)
+        tokens = ai.shared_tokens(book, None)
+        self.assertGreater(tokens, 100_000)
+        one = ai.request_maximum("claude-haiku-5-5", tokens + 400)
+        worst = usage(inp=200, out=ai.MAX_OUTPUT_TOKENS, written=tokens)
+        client = FakeClient(*[answer([], model="claude-haiku-5-5", u=worst) for _ in range(3)])
+        cap = round(2.2 * one, 2)
+        review = ai.run_review(book, None, ["consistency", "claims", "notes"],
+                               model="claude-haiku-5-5", cap=cap, client=client)
+        self.assertEqual(len(client.requests), 2)
+        self.assertLessEqual(review.spent, cap)
+        self.assertEqual(review.outcomes[-1].status, "skipped (cap)")
+
     def test_markup_in_model_text_is_escaped(self):
         bad = dict(FINDING, issue="line one‮evil\x1b[31m")
         review = ai.run_review(self.book, None, ["consistency"], client=FakeClient(answer([bad])))
