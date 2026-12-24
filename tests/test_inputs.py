@@ -47,6 +47,8 @@ class ManifestProblems(BookTestCase):
     def test_bad_values(self):
         cases = {
             "version": base_manifest(manifest_version=2),
+            "version true": base_manifest(manifest_version=True),
+            "version 1.0": base_manifest(manifest_version=1.0),
             "no chapters": base_manifest(chapters=[]),
             "breaks": base_manifest(txt_paragraph_breaks="sometimes"),
             "not object": [],

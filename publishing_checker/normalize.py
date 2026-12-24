@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import unicodedata
 
-_REMOVE = dict.fromkeys(map(ord, "­​﻿"), None)
+_REMOVE = dict.fromkeys(map(ord, "\u00ad\u200b\ufeff"), None)
 
 
 def normalize(text: str) -> str:

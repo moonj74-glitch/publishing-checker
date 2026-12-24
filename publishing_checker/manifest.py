@@ -121,7 +121,8 @@ def load_manifest(path: str) -> tuple[Manifest | None, list[Finding]]:
         return None, errors
     for key in sorted(set(data) - TOP_KEYS):
         err(f"unknown setting '{key}'. Allowed settings: {', '.join(sorted(TOP_KEYS))}.")
-    if data.get("manifest_version") != 1:
+    version = data.get("manifest_version")
+    if type(version) is not int or version != 1:  # true and 1.0 also equal 1 in Python
         err('"manifest_version" must be 1.')
     title = data.get("title", "")
     if not isinstance(title, str):
