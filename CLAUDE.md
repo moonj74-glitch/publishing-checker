@@ -18,7 +18,10 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
   installer. The optional AI review (1.9.0, `ai_review.py`, asked for by Jason on 2026-12-10 so his
   monthly API credits get used) is a separate command: no checker module imports it, it never
   changes a check result, it needs the `anthropic` package only for a real run, and its tests mock
-  the API. Never let the check depend on it.
+  the API. Never let the check depend on it. Its key comes only from `BACKGROUND_ANTHROPIC_API_KEY`,
+  and its spending goes through `creditcore.py` (an identical copy of the one in shotlist-maker and
+  sync-pitch-kit: change all three together) into the usage log and monthly cap they share. That
+  log is the one file the review writes besides a report the user asks for.
 - Inputs are only read, never edited, renamed or moved. A report (or a manifest from the editor)
   is written only on request, never over an input (checked through links and alternative
   spellings), atomically when replacing, and an existing file is replaced only after explicit
@@ -81,6 +84,7 @@ the set for the position where it occurs (`BLOCK_KNOWN`, `INLINE_KNOWN`, `RUN_KN
 | 1.7.0 | PR #5, same branch | 1.6.0 plus EPUB checking (`7325158`): the finished e-book checked against the approved chapters, an EPUB edition in the example, a 14th self-test item; a note explaining a contents page in an EPUB's reading order (`2f1b84c`); the window guide's footnote/e-book tips, scrollbar and aligned table (`8ddf5f2`). Candidate `284c1dc`, ZIP SHA-256 `c68e68d5...44a5`; superseded by 1.7.1. |
 | 1.7.1 | PR #5, same branch (`feca684`) | 1.7.0 plus files made by real programs (pandoc, LibreOffice, Calibre) as test fixtures, and a display-only label for differences that are only quote marks, apostrophes, dashes or ellipses. Results unchanged. Automated Windows checks passed 2026-11-21 (see "Evidence for 1.7.1 on Windows"); Jason's hand checks not done. Superseded by 1.8.0 as the candidate. |
 | **1.8.0** | Same branch, **local commit only** (not pushed; Jason's go-ahead needed) | 1.7.1 plus `.odt` reading (approved chapters or manuscript; notes compare equal with Word's), two LibreOffice-made `.odt` fixtures, a faster heading check on clean books (`compare.py`, results unchanged), the curly-quote rule and the `epub_leave_out` manifest setting. Release candidate, waiting for push approval and Windows hand checks. |
+| **1.9.1** | branch `claude/20261224-ai-review-monthly-cap`, on 1.9.0 (`5ea160f`) | The AI review only: no other key is ever used, a monthly cap and usage log shared with shotlist-maker, sync-pitch-kit and draft-stills, and a declined first try counted before sending and after. The check itself is unchanged. Evidence: 466 passed, 7 skipped on Linux; no live API call. |
 | **1.9.0** | branch `claude/20261224-one-version` (the AI review from `claude/pc-ai-checks`, moved onto this 1.8.0; the other 1.8.0, `1bad8a8`, is not in it, so Strict Open XML Word files are not read) | 1.8.0 plus the optional AI review (`python -m publishing_checker.ai_review`, `AI Review.bat`). Check results unchanged; the AI review uses Jason's Anthropic API credits and needs `pip install anthropic` and a key in `BACKGROUND_ANTHROPIC_API_KEY` (never `ANTHROPIC_API_KEY`: system-wide, it would make Claude Code bill API credits). Not tried against the live API from here (no key in the build machine). |
 
 No tag or GitHub release exists for 1.1.0 or later: creating releases is refused for this session

@@ -13,15 +13,19 @@ claims to verify, passages that break the style guide, and notes problems.
 Every quote the model gives is looked up in the manuscript, and a quote that
 is not there is marked, so an invented quote cannot pass as real.
 
-Money: each run has a spending cap (``--max-dollars``, default 5.00). Before
-every request the program adds the most that request could cost (all input
-charged as a cache write, every allowed output token used) to what has been
-spent; if that would pass the cap, the request is not sent. ``--dry-run``
-shows the requests and the costs without sending anything and without a key.
+Money: each run has a spending cap (``--max-dollars``, default 5.00), and all
+runs of a month share a monthly cap with Jason's other background programs
+(``--monthly-cap``, or ``monthly_cap_usd`` in their config.toml; default 150).
+Before every request the program sets aside the most that request could cost
+(all input charged as a cache write, every allowed output token used, by every
+model that may answer); if that would pass either cap, the request is not sent.
+The real cost goes into the same usage log the other programs keep
+(``creditcore.py``, an identical copy of theirs). ``--dry-run`` shows the
+requests and the costs without sending anything and without a key.
 
-The API key is read from the environment variable
-``BACKGROUND_ANTHROPIC_API_KEY`` (when it is not set, the Anthropic SDK looks
-for its usual credentials). It is never
+The API key is read only from the environment variable
+``BACKGROUND_ANTHROPIC_API_KEY``. When it is not set, nothing is sent: the
+Anthropic SDK is never left to look for another key. It is never
 written anywhere by this program. The SDK (``pip install anthropic``) is
 needed only for a real run; the dry run and the tests work without it.
 """
@@ -35,34 +39,25 @@ import sys
 from dataclasses import dataclass, field
 
 from . import __version__
+from . import creditcore as cc
 from .findings import ERROR
 from .normalize import normalize
 from .notes import display
 from .presentation import safe_text
 
-# Prices in US dollars per million tokens (input, output), Claude API, cached
-# 2026-11. A refused request may be re-run on a fallback model (Claude Opus 5
-# or Claude Opus 4.8, $5 / $25), so the cap uses the higher price of the two.
-PRICES = {
-    "claude-opus-5-5": (4.00, 20.00),
-    "claude-sonnet-5-5": (2.00, 10.00),
-    "claude-haiku-5-5": (0.10, 0.50),     # $0.50 / $2.50 above 100,000 input tokens
-}
-FALLBACK_PRICE = (5.00, 25.00)
-FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5"}   # server-side fallbacks exist for these
+MODELS = ("claude-haiku-5-5", "claude-opus-5-5", "claude-sonnet-5-5")   # prices: creditcore.PRICES
+PROGRAM = "publishing-checker"
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_CAP = 5.00
 # The key for these background programs has its own name, so that a system-wide
 # ANTHROPIC_API_KEY never makes Claude Code on the same PC bill API credits.
-KEY_VARIABLE = "BACKGROUND_ANTHROPIC_API_KEY"
+KEY_VARIABLE = cc.KEY_ENV              # BACKGROUND_ANTHROPIC_API_KEY
 HIGHEST_CAP = 100.00
+DEFAULT_MONTHLY_CAP = 150.00         # the same default as the other background programs
 DEFAULT_EFFORT = "medium"
 MAX_OUTPUT_TOKENS = 16000            # per request, thinking included
 CHARS_PER_TOKEN = 3.0                # deliberately low: overestimates tokens, so costs
 MAX_INPUT_TOKENS = 850_000           # leaves room in the 1M-token context window
-CACHE_WRITE = 1.25                   # 5-minute cache write, times the input price
-CACHE_READ = 0.10
-BETA_FALLBACK = "server-side-fallback-2026-07-01"
 
 EXIT_DONE, EXIT_PARTIAL, EXIT_ERROR = 0, 1, 2
 
@@ -187,6 +182,7 @@ class Review:
     checks: list[str]
     cap: float
     outcomes: list[CheckOutcome] = field(default_factory=list)
+    month: str = ""                  # this month's spending, for the report
 
     @property
     def spent(self) -> float:
@@ -233,48 +229,46 @@ def estimate_tokens(text: str) -> int:
     return int(len(text) / CHARS_PER_TOKEN) + 1
 
 
-def prices(model: str, input_tokens: int = 0) -> tuple[float, float]:
-    base_in, base_out = PRICES[model]
-    if model == "claude-haiku-5-5" and input_tokens > 100_000:
-        base_in, base_out = 0.50, 2.50
-    if model in FALLBACK_MODELS:
-        return max(base_in, FALLBACK_PRICE[0]), max(base_out, FALLBACK_PRICE[1])
-    return base_in, base_out
-
-
 def request_maximum(model: str, input_tokens: int, max_output: int = MAX_OUTPUT_TOKENS) -> float:
-    """The most one request can cost: every input token as a cache write, every output token used."""
-    p_in, p_out = prices(model, input_tokens)
-    return (input_tokens * p_in * CACHE_WRITE + max_output * p_out) / 1_000_000
+    """The most one request can cost. When the model declines, a second one may answer, and each is
+    charged: so every model that may run is counted, with all input as a cache write and every
+    output token used."""
+    total = 0.0
+    for name in cc.attempts(model):
+        p_in, p_out, p_write, _ = cc.price_for(name)
+        total += (input_tokens * max(p_in, p_write) + max_output * p_out) * cc._long_prompt_factor(name, input_tokens)
+    return total / 1_000_000
 
 
 def expected_cost(model: str, shared_tokens: int, n_requests: int, max_output: int = MAX_OUTPUT_TOKENS) -> float:
     """A typical run: the first request writes the cache, the others read it; about a quarter of
-    the output allowance used. Shown to the user; the cap uses request_maximum()."""
+    the output allowance used. Shown to the user; the caps use request_maximum()."""
     if n_requests <= 0:
         return 0.0
-    p_in, p_out = PRICES[model] if model != "claude-haiku-5-5" else prices(model, shared_tokens)
-    first = shared_tokens * p_in * CACHE_WRITE
-    rest = (n_requests - 1) * shared_tokens * p_in * CACHE_READ
-    output = n_requests * (max_output / 4) * p_out
-    return (first + rest + output) / 1_000_000
+    _, p_out, p_write, p_read = cc.price_for(model)
+    total = shared_tokens * p_write + (n_requests - 1) * shared_tokens * p_read + n_requests * (max_output / 4) * p_out
+    return total * cc._long_prompt_factor(model, shared_tokens) / 1_000_000
 
 
-def actual_cost(model: str, usage) -> float:
-    """Cost of a finished request from the usage the API returned."""
-    tokens_in = getattr(usage, "input_tokens", 0) or 0
-    written = getattr(usage, "cache_creation_input_tokens", 0) or 0
-    read = getattr(usage, "cache_read_input_tokens", 0) or 0
-    tokens_out = getattr(usage, "output_tokens", 0) or 0
-    key = model if model in PRICES else None
-    if key is None:   # a fallback model answered
-        p_in, p_out = FALLBACK_PRICE
-    else:
-        # The long-prompt price card depends on the whole prompt, cached parts included:
-        # usage.input_tokens alone counts only the uncached tokens after the cache breakpoint.
-        p_in, p_out = prices(key, tokens_in + written + read) if key == "claude-haiku-5-5" else PRICES[key]
-    return (tokens_in * p_in + written * p_in * CACHE_WRITE + read * p_in * CACHE_READ
-            + tokens_out * p_out) / 1_000_000
+def usage_log() -> "cc.UsageLog":
+    """The log and the settings the other background programs use."""
+    cfg = cc.load_config(None, PROGRAM)
+    return cc.UsageLog(cc.Path(cfg.get("usage_log") or cc.default_home() / "usage.jsonl"))
+
+
+def monthly_cap(given: float | None = None) -> float:
+    value = given if given is not None else cc.load_config(None, PROGRAM).get("monthly_cap_usd", DEFAULT_MONTHLY_CAP)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < float("inf"):
+        raise ReviewError("The monthly cap must be an amount above 0.")
+    return float(value)
+
+
+def month_line(budget: "cc.Budget") -> str:
+    try:
+        return (f"This month, with the programs that share this usage log: ${budget.month_spent():.2f} "
+                f"of the monthly cap of ${budget.monthly_cap:.2f}")
+    except cc.LedgerUnreadable as exc:
+        return f"This month's spending is not known, so nothing can be sent: {exc}"
 
 
 # ---------------------------------------------------------------- requests
@@ -302,24 +296,23 @@ def request_params(book: Book, guide: str | None, check: str, model: str, effort
         "output_config": {"effort": effort,
                           "format": {"type": "json_schema", "schema": FINDING_SCHEMA}},
     }
-    if model in FALLBACK_MODELS:
-        params["betas"] = [BETA_FALLBACK]
-        params["fallbacks"] = "default"
+    others = cc.attempts(model)[1:]   # named, not "default": what may run has to be known to be priced
+    if others:
+        params["betas"] = [cc.FALLBACK_BETA]
+        params["fallbacks"] = [{"model": m, "max_tokens": MAX_OUTPUT_TOKENS} for m in others]
     return params
 
 
 def make_client():
+    """The shared client: only BACKGROUND_ANTHROPIC_API_KEY, and no retries inside the library,
+    because a retried request can be charged again without the caps ever seeing it."""
     try:
-        import anthropic
+        return cc.make_client()
     except ImportError as exc:
         raise ReviewError("The Anthropic SDK is not installed. In a Command Prompt run: "
                           "py -m pip install anthropic") from exc
-    key = os.environ.get(KEY_VARIABLE, "").strip()
-    # No retries inside the library: a retried request can be charged again without the
-    # cap ever seeing it. A failed check is reported and can be run again by hand.
-    if key:
-        return anthropic.Anthropic(api_key=key, max_retries=0)
-    return anthropic.Anthropic(max_retries=0)
+    except cc.MissingKeyError as exc:
+        raise ReviewError(str(exc)) from exc
 
 
 def _quote_found(book: Book, paragraph: int, quote: str) -> bool:
@@ -360,31 +353,67 @@ def cost_nothing(exc: Exception) -> bool:
 
 
 def run_one(client, book: Book, guide: str | None, check: str, model: str, effort: str,
-            most: float = 0.0) -> CheckOutcome:
+            most: float, budget: "cc.Budget") -> CheckOutcome:
     outcome = CheckOutcome(check, "failed", model=model)
+    label = f"{book.name}: {check}"
     try:
         params = request_params(book, guide, check, model, effort)
     except Exception as exc:   # nothing was sent, so nothing was spent
         outcome.message = f"The request could not be built: {type(exc).__name__}: {safe_text(str(exc))[:300]}"
         return outcome
     try:
+        rid = budget.reserve(most, label, PROGRAM)
+    except cc.LedgerUnreadable as exc:
+        outcome.message = f"Not sent: {safe_text(str(exc))}"
+        return outcome
+    except cc.BudgetExceeded as exc:
+        outcome.status = "skipped (cap)"
+        outcome.message = f"Not sent. {safe_text(str(exc))}"
+        return outcome
+    except OSError as exc:
+        outcome.message = f"Not sent: the usage log could not be written ({safe_text(str(exc))[:200]})."
+        return outcome
+    try:
         response = client.beta.messages.create(**params)
-    except Exception as exc:   # any API or network failure: report it
+    except BaseException as exc:   # also Ctrl+C: the request may already be under way
+        free = isinstance(exc, Exception) and cost_nothing(exc)
+        try:
+            budget.release(rid) if free else budget.hold(rid, most)
+        except (cc.BudgetExceeded, OSError):
+            pass                   # what was set aside just stays counted
+        if not isinstance(exc, Exception):
+            raise
         outcome.message = _api_error_text(exc)
-        if not cost_nothing(exc):
+        if not free:
             # The real cost never came back. Count the most this check could cost,
-            # so the cap still holds if the API charged for it.
+            # so the caps still hold if the API charged for it.
             outcome.cost = most
             outcome.message += (f" The cost never came back, so the most this check could cost "
                                 f"(${most:.2f}) is counted against the cap.")
         return outcome
     outcome.model = getattr(response, "model", model) or model
-    outcome.cost = actual_cost(outcome.model, getattr(response, "usage", None))
+    usage = getattr(response, "usage", None)
+    try:
+        outcome.cost = cc.cost_from_usage(outcome.model, usage) if usage is not None else most
+    except cc.PriceUnknown:   # answered by a model nobody named: count the most, and send no more
+        outcome.cost = most
+        budget.stopped = f"the last check was answered by {outcome.model}, which has no listed price."
+    parts = getattr(usage, "iterations", None) or [usage]
+    count = lambda name: sum(int(getattr(part, name, 0) or 0) for part in parts)  # noqa: E731
+    try:
+        budget.settle(rid, outcome.cost, {
+            "program": PROGRAM, "item": label, "model": outcome.model, "requested_model": model,
+            "stop_reason": getattr(response, "stop_reason", None),
+            "input_tokens": count("input_tokens"), "output_tokens": count("output_tokens"),
+            "cache_write_tokens": count("cache_creation_input_tokens"),
+            "cache_read_tokens": count("cache_read_input_tokens"), "cost_usd": round(outcome.cost, 6)})
+    except (cc.BudgetExceeded, OSError) as exc:   # the answer is paid for: keep it, and keep the amount set aside
+        outcome.message = f"The usage log could not be brought up to date: {safe_text(str(exc))[:200]} "
     stop = getattr(response, "stop_reason", None)
     if stop == "refusal":
         outcome.status = "refused"
         details = getattr(response, "stop_details", None)
-        outcome.message = "The model declined this check" + (
+        outcome.message += "The model declined this check" + (
             f" ({getattr(details, 'category', None)})" if details and getattr(details, "category", None) else "") + "."
         return outcome
     text = "".join(getattr(b, "text", "") for b in getattr(response, "content", [])
@@ -395,7 +424,7 @@ def run_one(client, book: Book, guide: str | None, check: str, model: str, effor
         summary = str(data.get("summary", ""))
     except (ValueError, KeyError, TypeError):
         outcome.status = "incomplete"
-        outcome.message = ("The answer was cut off (output limit reached)." if stop == "max_tokens"
+        outcome.message += ("The answer was cut off (output limit reached)." if stop == "max_tokens"
                            else "The answer could not be read.")
         return outcome
     for item in raw if isinstance(raw, list) else []:
@@ -411,7 +440,7 @@ def run_one(client, book: Book, guide: str | None, check: str, model: str, effor
     outcome.summary = summary
     outcome.status = "done" if stop != "max_tokens" else "incomplete"
     if stop == "max_tokens":
-        outcome.message = "The answer reached the output limit; the list may be incomplete."
+        outcome.message += "The answer reached the output limit; the list may be incomplete."
     return outcome
 
 
@@ -421,7 +450,7 @@ def shared_tokens(book: Book, guide: str | None) -> int:
 
 def run_review(book: Book, guide: str | None, checks: list[str], model: str = DEFAULT_MODEL,
                cap: float = DEFAULT_CAP, effort: str = DEFAULT_EFFORT, client=None,
-               progress=None) -> Review:
+               progress=None, month_cap: float | None = None) -> Review:
     review = Review(book, model, list(checks), cap)
     tokens = shared_tokens(book, guide)
     if tokens > MAX_INPUT_TOKENS:
@@ -431,17 +460,14 @@ def run_review(book: Book, guide: str | None, checks: list[str], model: str = DE
     if one > cap:
         raise ReviewError(f"Even one check could cost up to ${one:.2f}, more than the cap of ${cap:.2f}. "
                           f"Raise --max-dollars or choose a cheaper --model.")
+    budget = cc.Budget(cap, monthly_cap(month_cap), usage_log())
     if client is None:
         client = make_client()
     for check in checks:
-        if review.spent + one > cap:
-            review.outcomes.append(CheckOutcome(check, "skipped (cap)", message=(
-                f"Not sent: ${review.spent:.2f} spent, and this check could cost up to ${one:.2f}, "
-                f"which would pass the cap of ${cap:.2f}.")))
-            continue
         if progress:
             progress(f"Running the {CHECKS[check][0].lower()} check...")
-        review.outcomes.append(run_one(client, book, guide, check, model, effort, most=one))
+        review.outcomes.append(run_one(client, book, guide, check, model, effort, one, budget))
+    review.month = month_line(budget)
     return review
 
 
@@ -460,6 +486,8 @@ def render(review: Review, guide_name: str | None = None) -> str:
         lines.append(f"Style guide: {safe_text(guide_name)}")
     lines.append(f"Model: {review.model}   Checks: {', '.join(review.checks)}")
     lines.append(f"Cost: ${review.spent:.2f} (cap ${review.cap:.2f})")
+    if review.month:
+        lines.append(safe_text(review.month))
     for w in book.warnings:
         lines.append(f"WARNING: {safe_text(w)}")
     lines.append("")
@@ -489,7 +517,8 @@ def render(review: Review, guide_name: str | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
-def render_plan(book: Book, guide: str | None, checks: list[str], model: str, cap: float) -> str:
+def render_plan(book: Book, guide: str | None, checks: list[str], model: str, cap: float,
+                month_cap: float | None = None) -> str:
     tokens = shared_tokens(book, guide)
     one = request_maximum(model, tokens + 400)
     allowed = min(len(checks), int(cap // one) if one > 0 else len(checks))
@@ -500,6 +529,7 @@ def render_plan(book: Book, guide: str | None, checks: list[str], model: str, ca
         f"Model: {model}   Checks: {', '.join(checks)} ({len(checks)} request(s))",
         f"Typical cost of the whole run: about ${expected_cost(model, tokens, len(checks)):.2f}",
         f"Most one request can cost: ${one:.2f}   Cap: ${cap:.2f}",
+        safe_text(month_line(cc.Budget(cap, monthly_cap(month_cap), usage_log()))),
     ]
     if allowed < len(checks):
         lines.append(f"With this cap at most {allowed} of the {len(checks)} checks can be sent; "
@@ -525,11 +555,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--guide", metavar="FILE", help="style guide for the voice check (.txt, .docx or .odt)")
     p.add_argument("--checks", default="consistency,claims,voice,notes",
                    help="comma-separated: consistency, claims, voice, notes (default: all; voice needs --guide)")
-    p.add_argument("--model", default=DEFAULT_MODEL, choices=sorted(PRICES), help=f"default {DEFAULT_MODEL}")
+    p.add_argument("--model", default=DEFAULT_MODEL, choices=MODELS, help=f"default {DEFAULT_MODEL}")
     p.add_argument("--effort", default=DEFAULT_EFFORT, choices=["low", "medium", "high", "xhigh", "max"],
                    help=f"how hard the model works (default {DEFAULT_EFFORT}; higher costs more)")
     p.add_argument("--max-dollars", type=float, default=DEFAULT_CAP,
                    help=f"spending cap for this run in US dollars (default {DEFAULT_CAP:.2f}, at most {HIGHEST_CAP:.0f})")
+    p.add_argument("--monthly-cap", type=float, default=None,
+                   help="monthly cap in US dollars, shared with the other background programs "
+                        f"(default: monthly_cap_usd in their config.toml, or {DEFAULT_MONTHLY_CAP:.0f})")
     p.add_argument("--dry-run", action="store_true", help="show the requests and costs; send nothing")
     p.add_argument("--yes", action="store_true", help="do not ask before spending (for background runs)")
     p.add_argument("--save-report", metavar="FILE.txt", help="also save the review to this new .txt file")
@@ -571,10 +604,10 @@ def main(argv: list[str] | None = None, client=None) -> int:
         book = read_book(args.manuscript)
         guide = read_guide(args.guide) if args.guide else None
         if args.dry_run:
-            sys.stdout.write(render_plan(book, guide, checks, args.model, args.max_dollars))
+            sys.stdout.write(render_plan(book, guide, checks, args.model, args.max_dollars, args.monthly_cap))
             return EXIT_DONE
         if not args.yes:
-            sys.stdout.write(render_plan(book, guide, checks, args.model, args.max_dollars).replace(
+            sys.stdout.write(render_plan(book, guide, checks, args.model, args.max_dollars, args.monthly_cap).replace(
                 "DRY RUN (nothing was sent, nothing was spent)", "PLAN"))
             if not sys.stdin or not sys.stdin.isatty():
                 raise ReviewError("Not started: add --yes to run without a question (for example in "
@@ -584,7 +617,7 @@ def main(argv: list[str] | None = None, client=None) -> int:
                 print("Not started. Nothing was spent.")
                 return EXIT_DONE
         review = run_review(book, guide, checks, args.model, args.max_dollars, args.effort, client,
-                            progress=lambda m: print(m, file=sys.stderr))
+                            progress=lambda m: print(m, file=sys.stderr), month_cap=args.monthly_cap)
     except ReviewError as exc:
         print(f"AI REVIEW NOT RUN: {safe_text(str(exc))}", file=sys.stderr)
         return EXIT_ERROR

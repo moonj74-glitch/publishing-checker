@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from publishing_checker import ai_review as ai
+from publishing_checker import creditcore as cc
 
 BOOK = [
     "Chapter 1: The Harbor",
@@ -69,10 +70,25 @@ FINDING = {"paragraph": 5, "quote": "In 1929, when Mara was twelve", "severity":
            "suggestion": "Check her birth year or the date of the letter."}
 
 
-class AIReviewTests(unittest.TestCase):
+class OwnUsageLog(unittest.TestCase):
+    """Every test gets its own empty usage log: the real one on this computer is never touched."""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        self.home = pathlib.Path(self.tmp.name) / "credit-tools"
+        patch = mock.patch.dict(os.environ, {"CLAUDE_CREDIT_TOOLS_HOME": str(self.home)})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def log_rows(self):
+        path = self.home / "usage.jsonl"
+        return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+
+
+class AIReviewTests(OwnUsageLog):
+    def setUp(self):
+        super().setUp()
         self.path = write_book(self.tmp.name)
         self.book = ai.read_book(self.path)
 
@@ -101,8 +117,8 @@ class AIReviewTests(unittest.TestCase):
         ai.run_review(self.book, "Rule 1: no forced endings.", ["consistency", "voice"], client=client)
         first, second = client.requests
         self.assertEqual(first["model"], "claude-opus-5-5")
-        self.assertEqual(first["fallbacks"], "default")
-        self.assertEqual(first["betas"], [ai.BETA_FALLBACK])
+        self.assertEqual(first["fallbacks"], [{"model": "claude-opus-5", "max_tokens": ai.MAX_OUTPUT_TOKENS}])
+        self.assertEqual(first["betas"], [cc.FALLBACK_BETA])
         self.assertEqual(first["output_config"]["format"]["type"], "json_schema")
         self.assertEqual(first["output_config"]["effort"], "medium")
         self.assertNotIn("thinking", first)            # adaptive thinking is the default
@@ -181,10 +197,70 @@ class AIReviewTests(unittest.TestCase):
         with mock.patch.dict(sys.modules, {"anthropic": fake}), \
                 mock.patch.dict(os.environ, {ai.KEY_VARIABLE: "bg-key-not-real"}):
             ai.make_client()
+        self.assertEqual([kw.get("max_retries") for kw in seen], [0])
+
+    def test_no_other_key_is_ever_used(self):
+        """Before: without BACKGROUND_ANTHROPIC_API_KEY the SDK was left to find any other key."""
+        seen = []
+        fake = SimpleNamespace(Anthropic=lambda **kw: seen.append(kw))
         with mock.patch.dict(sys.modules, {"anthropic": fake}), \
-                mock.patch.dict(os.environ, {ai.KEY_VARIABLE: ""}):
-            ai.make_client()
-        self.assertEqual([kw.get("max_retries") for kw in seen], [0, 0])
+                mock.patch.dict(os.environ, {ai.KEY_VARIABLE: "", "ANTHROPIC_API_KEY": "another-key"}):
+            with self.assertRaisesRegex(ai.ReviewError, "BACKGROUND_ANTHROPIC_API_KEY is not set"):
+                ai.run_review(self.book, None, ["consistency"])
+        self.assertEqual(seen, [])
+        self.assertEqual(self.log_rows(), [])
+
+    def test_the_month_is_shared_and_stops_a_review(self):
+        """Before: this program's spending was in no log, and no month could stop it."""
+        client = FakeClient(answer([], u=usage(inp=1_000_000, out=0)))
+        first = ai.run_review(self.book, None, ["consistency"], client=client, month_cap=4.10)
+        self.assertEqual(first.exit_code, ai.EXIT_DONE)
+        row, = self.log_rows()
+        self.assertEqual((row["program"], row["cost_usd"]), ("publishing-checker", 4.0))
+        self.assertIn("$4.00 of the monthly cap of $4.10", ai.render(first))
+        again = FakeClient()
+        second = ai.run_review(self.book, None, ["consistency"], client=again, month_cap=4.10)
+        self.assertEqual(again.requests, [])
+        self.assertEqual(second.outcomes[0].status, "skipped (cap)")
+        self.assertIn("monthly cap", second.outcomes[0].message)
+        self.assertEqual(second.exit_code, ai.EXIT_ERROR)
+
+    def test_another_programs_spending_counts(self):
+        cc.UsageLog(self.home / "usage.jsonl").append({"program": "shotlist-maker", "item": "a song", "cost_usd": 149.9})
+        client = FakeClient()
+        review = ai.run_review(self.book, None, ["consistency"], client=client)
+        self.assertEqual((client.requests, review.outcomes[0].status), ([], "skipped (cap)"))
+
+    def test_a_damaged_usage_log_sends_nothing(self):
+        self.home.mkdir()
+        (self.home / "usage.jsonl").write_text('{"time": "2026-12', encoding="utf-8")
+        client = FakeClient()
+        review = ai.run_review(self.book, None, ["consistency"], client=client)
+        self.assertEqual((client.requests, review.outcomes[0].status), ([], "failed"))
+        self.assertIn("can't be read", review.outcomes[0].message)
+
+    def test_a_request_that_broke_off_stays_counted_in_the_month(self):
+        one = ai.request_maximum(ai.DEFAULT_MODEL, ai.shared_tokens(self.book, None) + 400)
+        ai.run_review(self.book, None, ["consistency"], client=FakeClient(self._error("APITimeoutError")))
+        self.assertAlmostEqual(ai.usage_log().reserved_spend(), one, places=5)
+        ai.run_review(self.book, None, ["claims"], client=FakeClient(self._error("RateLimitError", status=429)))
+        self.assertAlmostEqual(ai.usage_log().reserved_spend(), one, places=5)   # turned away: nothing added
+
+    def test_a_declined_first_try_is_counted_too(self):
+        """The API charges for the model that declined as well as for the one that answered."""
+        both = usage(inp=0, out=0)
+        both.iterations = [SimpleNamespace(model="claude-opus-5-5", input_tokens=1_000_000, output_tokens=0),
+                           SimpleNamespace(model="claude-opus-5", input_tokens=1_000_000, output_tokens=0)]
+        review = ai.run_review(self.book, None, ["claims"], cap=20,
+                               client=FakeClient(answer([], model="claude-opus-5", u=both)))
+        self.assertAlmostEqual(review.spent, 9.00)
+        self.assertGreater(ai.request_maximum("claude-opus-5-5", 1000), ai.request_maximum("claude-sonnet-5-5", 1000))
+
+    def test_an_answer_from_a_model_without_a_price_stops_the_run(self):
+        client = FakeClient(answer([], model="claude-something-new"))
+        review = ai.run_review(self.book, None, ["consistency", "claims"], client=client)
+        self.assertEqual(len(client.requests), 1)
+        self.assertEqual([o.status for o in review.outcomes], ["done", "skipped (cap)"])
 
     def test_cap_below_one_request_refuses_without_client(self):
         with self.assertRaises(ai.ReviewError):
@@ -213,18 +289,16 @@ class AIReviewTests(unittest.TestCase):
         self.assertAlmostEqual(review.spent, 5.00)
         self.assertIn("answered by claude-opus-4-8", ai.render(review))
 
-    def test_actual_cost_counts_cache(self):
-        cost = ai.actual_cost("claude-opus-5-5", usage(inp=0, out=0, written=1_000_000, read=1_000_000))
-        self.assertAlmostEqual(cost, 4.00 * 1.25 + 4.00 * 0.10)
+    def test_cost_counts_cache(self):
+        cost = cc.cost_from_usage("claude-opus-5-5", usage(inp=0, out=0, written=1_000_000, read=1_000_000))
+        self.assertAlmostEqual(cost, 5.00 + 0.20)
 
     def test_haiku_long_prompt_card_counts_cached_tokens(self):
         # 250,000-token prompt, nearly all of it read from or written to the cache.
-        read = ai.actual_cost("claude-haiku-5-5", usage(inp=300, out=1000, read=250_000))
-        self.assertAlmostEqual(read, (300 * 0.50 + 250_000 * 0.50 * 0.10 + 1000 * 2.50) / 1e6)
-        written = ai.actual_cost("claude-haiku-5-5", usage(inp=300, out=0, written=250_000))
-        self.assertAlmostEqual(written, (300 * 0.50 + 250_000 * 0.50 * 1.25) / 1e6)
-        short = ai.actual_cost("claude-haiku-5-5", usage(inp=300, out=1000, read=50_000))
-        self.assertAlmostEqual(short, (300 * 0.10 + 50_000 * 0.10 * 0.10 + 1000 * 0.50) / 1e6)
+        read = cc.cost_from_usage("claude-haiku-5-5", usage(inp=300, out=1000, read=250_000))
+        self.assertAlmostEqual(read, (300 * 0.50 + 250_000 * 0.05 + 1000 * 2.50) / 1e6)
+        short = cc.cost_from_usage("claude-haiku-5-5", usage(inp=300, out=1000, read=50_000))
+        self.assertAlmostEqual(short, (300 * 0.10 + 50_000 * 0.01 + 1000 * 0.50) / 1e6)
 
     def test_haiku_cap_holds_for_cached_long_manuscript(self):
         path = write_book(self.tmp.name, [f"Paragraph {i} says something about the harbor light."
@@ -255,10 +329,9 @@ class AIReviewTests(unittest.TestCase):
                 ai.run_review(self.book, None, ["consistency"], client=FakeClient())
 
 
-class CommandLineTests(unittest.TestCase):
+class CommandLineTests(OwnUsageLog):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        super().setUp()
         self.path = write_book(self.tmp.name)
 
     def run_main(self, argv, client=None, stdin_tty=False):
@@ -351,9 +424,11 @@ class OrdinaryCheckUnchangedTests(unittest.TestCase):
     def test_checker_modules_never_import_the_ai_review(self):
         package = pathlib.Path(ai.__file__).parent
         for source in package.glob("*.py"):
-            if source.name == "ai_review.py":
+            if source.name in ("ai_review.py", "creditcore.py"):
                 continue
-            self.assertNotIn("ai_review", source.read_text(encoding="utf-8"), source.name)
+            text = source.read_text(encoding="utf-8")
+            self.assertNotIn("ai_review", text, source.name)
+            self.assertNotIn("creditcore", text, source.name)
 
 
 try:
@@ -378,7 +453,7 @@ class KeyTests(unittest.TestCase):
 
 
 @unittest.skipIf(anthropic is None or httpx is None, "the Anthropic SDK is not installed (optional)")
-class RealSDKRequestTests(unittest.TestCase):
+class RealSDKRequestTests(OwnUsageLog):
     """The real SDK builds and sends the request to a fake transport (no network)."""
 
     def test_sdk_request_and_response(self):
@@ -405,8 +480,8 @@ class RealSDKRequestTests(unittest.TestCase):
         self.assertEqual(review.outcomes[0].status, "done", review.outcomes[0].message)
         self.assertTrue(review.outcomes[0].findings[0].quote_found)
         self.assertTrue(seen["url"].endswith("/v1/messages?beta=true") or "/v1/messages" in seen["url"])
-        self.assertIn(ai.BETA_FALLBACK, seen["headers"].get("anthropic-beta", ""))
-        self.assertEqual(seen["body"]["fallbacks"], "default")
+        self.assertIn(cc.FALLBACK_BETA, seen["headers"].get("anthropic-beta", ""))
+        self.assertEqual(seen["body"]["fallbacks"], [{"model": "claude-opus-5", "max_tokens": ai.MAX_OUTPUT_TOKENS}])
         self.assertEqual(seen["body"]["output_config"]["effort"], "medium")
         self.assertGreater(review.spent, 0)
 

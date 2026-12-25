@@ -696,7 +696,8 @@ hand", so an invented quote cannot pass as real.
    **`BACKGROUND_ANTHROPIC_API_KEY`** (Windows: Start, type "environment variables", "Edit
    environment variables for your account", New). Use this name, **not** `ANTHROPIC_API_KEY`: a
    system-wide `ANTHROPIC_API_KEY` would make Claude Code on the same PC bill your API credits
-   instead of your Claude plan. The program never stores the key.
+   instead of your Claude plan. The program never stores the key. Without this variable it sends
+   nothing: it never looks for another key.
 
 ### Running it
 
@@ -723,16 +724,21 @@ the manuscript or the guide, and not if the manuscript changed during the review
 ### Money
 
 - One request is sent per check; the manuscript is sent once per check, and from the second check
-  on it is read from the API's cache at a tenth of the price.
+  on it is read from the API's cache at a small part of the price.
 - **Spending cap:** before every request the program adds the most that request could cost (all
   input at the cache-writing price, every allowed answer token used) to what has been spent. If
   that would go over `--max-dollars`, the request is not sent and the review says which checks
   were skipped. The real cost is shown for each check and in total.
-- `--dry-run` shows the requests and the expected and highest costs without sending anything and
-  without a key. For the example manuscript (25 paragraphs, three checks) it shows about $0.25
-  expected and at most $0.41 per request.
+- **Monthly cap:** the review shares one month with the shot list maker, the sync pitch kit and Draft
+  Stills. Their usage log (`.claude-credit-tools\usage.jsonl` in your user folder) gets a line for every
+  paid check, and `monthly_cap_usd` in their `config.toml` (150 when it is not set) stops all of
+  them. `--monthly-cap` sets another amount for one run. If that log cannot be read, nothing is
+  sent. A request that broke off keeps counting at the most it could have cost.
+- `--dry-run` shows the requests, the expected and highest costs and this month's spending, without
+  sending anything and without a key.
 - If a check is declined by the API's safety filter, it is retried automatically on an older
-  Claude model (the API's "fallbacks" setting), and the review names the model that answered.
+  Claude model (the API's "fallbacks" setting), and the review names the model that answered. Both
+  tries are charged, so both are counted before anything is sent.
 - The largest manuscript it sends is about 850,000 tokens (roughly 2.5 million characters).
 
 Exit status: 0 all requested checks done, 1 some checks skipped, declined or cut short, 2 error.
@@ -754,6 +760,7 @@ The last line is `AI REVIEW: n item(s), advisory only`.
 | `CLAUDE.md` | Project status, scope, commands and evidence for maintainers (and AI assistants). |
 | `Start Publishing Checker.bat`, `Run Example Check.bat` | Double-click launchers for Windows. |
 | `publishing_checker/ai_review.py`, `AI Review.bat` | The optional AI review (section 11) and its launcher. |
+| `publishing_checker/creditcore.py` | Prices, caps and the shared usage log for the AI review: an identical copy of the file in shotlist-maker and sync-pitch-kit. |
 
 
 ## Security limits (1.3.2, revised in 1.4.0)
