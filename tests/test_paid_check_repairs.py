@@ -138,3 +138,11 @@ class Report(BookTestCase):
         self.assertIn("sure to cover 1 of the 4 checks", plan)
         self.assertNotIn("at most", plan)
         self.assertNotIn("raise --max-dollars", plan)
+
+
+class Prices(BookTestCase):
+    def test_a_price_for_a_dated_model_name_is_found(self):
+        with mock.patch.dict(ai.cc.PRICES):
+            ai.cc.add_prices({"prices": {"claude-new-4-5-20251001": [1, 5, 1.25, 0.1]}})
+            self.assertEqual(ai.cc.price_for("claude-new-4-5-20251001"), (1.0, 5.0, 1.25, 0.1))
+        self.assertEqual(ai.cc.price_for("claude-opus-5-5-20260922"), ai.cc.PRICES["claude-opus-5-5"])
