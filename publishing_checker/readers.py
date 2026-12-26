@@ -414,9 +414,22 @@ def _header_footer_text(zf: zipfile.ZipFile, part: str) -> tuple[int, str, bool]
     return count, first, unreadable
 
 
-def _header_footer_paragraphs(zf: zipfile.ZipFile, part: str) -> tuple[list, bool]:
+def _style_unsure(p: ET.Element, styles: "_StyleInfo") -> bool:
+    """A style, or the paragraph itself, hides these words or adds a number to them."""
+    pstyle = p.find(f"{_w('pPr')}/{_w('pStyle')}")
+    pstyle = pstyle.get(_w("val")) if pstyle is not None else None
+    number = p.find(f"{_w('pPr')}/{_w('numPr')}/{_w('numId')}")
+    if styles.paragraph_hidden(pstyle) or (number.get(_w("val"), "0") != "0" if number is not None
+                                           else styles.paragraph_numbered(pstyle)):
+        return True
+    return any(styles.character_hidden(s.get(_w("val")) if s is not None else None)
+               for s in (r.find(f"{_w('rPr')}/{_w('rStyle')}") for r in p.iter(_w("r"))))
+
+
+def _header_footer_paragraphs(zf: zipfile.ZipFile, part: str, styles: "_StyleInfo") -> tuple[list, bool]:
     """Each header/footer paragraph as (where, text), text None when it cannot be compared
-    (a picture, text box or a field other than page numbers and heading running heads)."""
+    (a picture, text box, words a style hides or numbers, or a field other than page numbers and
+    heading running heads)."""
     items = []
     parts, unreadable = _header_footer_parts(zf, part)
     for name, root in parts:
@@ -424,6 +437,8 @@ def _header_footer_paragraphs(zf: zipfile.ZipFile, part: str) -> tuple[list, boo
         for n, p in enumerate((p for p in root.iter(_w("p")) if id(p) not in boxed), start=1):
             where = f"{'header' if root.tag == _w('hdr') else 'footer'} {name}, paragraph {n}"
             text = None if any(_is_visual(e) for e in p.iter()) else _paragraph_hf_text(p)
+            if text and _style_unsure(p, styles):
+                text = None
             if text != "":
                 items.append((where, text))
     return items, unreadable
@@ -1023,6 +1038,10 @@ def _read_docx(data: bytes, name: str, result: ReadResult, headers_footers: bool
     def uncovered(message: str) -> None:
         result.findings.append(Finding(NOTE, NOT_CHECKED, f"{name}: {message}", source=name))
 
+    def strict() -> None:
+        error("Unsupported document", "uses the 'Strict Open XML' format, which version 1 does not read. "
+              "Save it from Word as a normal Word Document (.docx).")
+
     try:
         preflight(data)
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
@@ -1031,7 +1050,8 @@ def _read_docx(data: bytes, name: str, result: ReadResult, headers_footers: bool
             root = _read_zip_xml(zf, part)
             styles, styles_problem = _load_styles(zf, part)
             if headers_footers:   # compared by check.py against the manifest's approved list
-                result.header_footer, result.header_footer_unreadable = _header_footer_paragraphs(zf, part)
+                result.header_footer, result.header_footer_unreadable = _header_footer_paragraphs(
+                    zf, part, _StyleInfo(styles))
                 hf_count, hf_text, hf_unreadable = 0, "", False
             else:
                 hf_count, hf_text, hf_unreadable = _header_footer_text(zf, part)
@@ -1042,6 +1062,9 @@ def _read_docx(data: bytes, name: str, result: ReadResult, headers_footers: bool
         return
     except ResourceLimit:
         raise
+    except opc.StrictFormat:
+        strict()
+        return
     except (ET.ParseError, ValueError, RuntimeError, NotImplementedError, EOFError) as exc:
         error("Unreadable input", f"could not be read as a Word document ({exc}).")
         return
@@ -1049,8 +1072,7 @@ def _read_docx(data: bytes, name: str, result: ReadResult, headers_footers: bool
         error("Unreadable input", "does not contain a Word document body (word/document.xml).")
         return
     if root.tag.startswith("{%s}" % STRICT_W):
-        error("Unsupported document", "uses the 'Strict Open XML' format, which version 1 does not read. "
-              "Save it from Word as a normal Word Document (.docx).")
+        strict()
         return
     if root.tag != _w("document") or len(root.findall(_w("body"))) != 1:
         error("Unreadable input", "has an invalid or ambiguous Word document root/body.")
@@ -1104,8 +1126,8 @@ def _read_docx(data: bytes, name: str, result: ReadResult, headers_footers: bool
                 key = "image"
             elif local == "commentReference":
                 key = "comment"
-            elif local in ("fldChar", "fldSimple"):
-                key = "field"
+            elif local == "fldSimple" or (local == "fldChar" and el.get(_w("fldCharType")) == "begin"):
+                key = "field"   # a field has a begin, a separate and an end mark: one field
         elif tag.startswith("{%s}" % M) and tag.endswith(("}oMath", "}oMathPara")):
             key = "math"
         if key:

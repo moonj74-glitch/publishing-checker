@@ -280,6 +280,7 @@ class ManifestEditor:
         self.refresh(i + step)
 
     def apply_suggestions(self, quiet: bool = False) -> int:
+        self.manuscript = self.app.manuscript_var.get()   # it may have been chosen after this window opened
         try:
             self.win.config(cursor="watch")
             self.win.update_idletasks()
@@ -335,6 +336,7 @@ class ManifestEditor:
 
     def save(self) -> None:
         app = self.app
+        self.manuscript = app.manuscript_var.get()
         issues = mb.problems(self.draft, None)
         if issues:
             app.messagebox.showerror("Manifest not saved", "To fix first:\n\n"

@@ -1106,7 +1106,13 @@ class CheckerWindow:
 
     def close(self) -> None:
         """Close at any time. A check still running is abandoned: it only reads
-        files, and its result is discarded (the worker never touches the window)."""
+        files, and its result is discarded (the worker never touches the window).
+        Only an unsaved manifest is asked about: its window would go with this one."""
+        if self.editor is not None and self.editor.alive() and self.editor.dirty:
+            self.editor.focus()
+            if not self.messagebox.askyesno("Discard changes?", "The manifest you are editing is not saved. "
+                                            "Close without saving it?", parent=self.editor.win):
+                return
         self.closing = True
         for timer in list(self.timers):   # no timer may fire after the window is gone
             try:

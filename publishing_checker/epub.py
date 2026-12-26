@@ -17,6 +17,7 @@ text, depth) are charged as it goes.
 
 from __future__ import annotations
 
+import html
 import posixpath
 import re
 import zipfile
@@ -114,6 +115,11 @@ def _decode(data: bytes, name: str) -> str:
         return data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise EpubProblem(f"{name} is not valid UTF-8 text (byte {exc.start})")
+
+
+def _plain_cdata(text: str) -> str:
+    """CDATA sections as ordinary text: readers show it, but HTMLParser drops it."""
+    return re.sub(r"<!\[CDATA\[(.*?)\]\]>", lambda m: html.escape(m[1], quote=False), text, flags=re.DOTALL)
 
 
 class _Document(HTMLParser):
@@ -422,7 +428,7 @@ def _read_package(zf: zipfile.ZipFile, budget, name: str, leave_out=()):
         text = _decode(_read_member(budget, zf, member), member)
         target = paragraphs if linear and member not in chosen else []
         doc = _Document(budget, posixpath.basename(member), target, counts, unknown)
-        doc.feed(text)
+        doc.feed(_plain_cdata(text))
         doc.close()
         hidden.extend(doc.hidden_text)
         if member in chosen:

@@ -510,13 +510,14 @@ class Comparer:
             p += 1
         while tail < min(len(exp), len(act)) - p and exp[-1-tail].text == act[-1-tail].text:
             tail += 1
+        whole = act   # places are named from the whole chapter, not from the trimmed middle
         exp, act = exp[p:len(exp)-tail], act[p:len(act)-tail]
         sm = matcher([p.text for p in exp], [p.text for p in act])
         events: list[tuple] = []
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag == "equal":
                 continue
-            anchor = (f"expected just before {act[j1].location}" if j1 < len(act)
+            anchor = (f"expected just before {whole[p + j1].location}" if p + j1 < len(whole)
                       else (f"expected just before {anchor_end}" if anchor_end
                             else "expected at the end of the chapter"))
             if tag == "delete":

@@ -9,7 +9,12 @@ REL_NS = 'http://schemas.openxmlformats.org/package/2006/relationships'
 OFFICE_REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
 CONTENT_NS = 'http://schemas.openxmlformats.org/package/2006/content-types'
 MAIN_TYPE = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml'
+STRICT_REL = 'http://purl.oclc.org/ooxml/officeDocument/relationships/'
 ROLES = {'officeDocument', 'styles', 'header', 'footer', 'footnotes', 'endnotes'}
+
+
+class StrictFormat(ValueError):
+    """The file is in Word's Strict Open XML format, which this program does not read."""
 
 
 def relationships(root):
@@ -26,6 +31,8 @@ def relationships(root):
             raise ValueError('Missing or duplicate relationship identity.')
         ids.add(rid)
         role = kind.rsplit('/', 1)[-1]
+        if kind == STRICT_REL + 'officeDocument':
+            raise StrictFormat('Strict Open XML package.')
         if role in ROLES and kind != OFFICE_REL + role:
             raise ValueError('Unsupported or ambiguous Word relationship type.')
         if rel.get('TargetMode', 'Internal') not in ('Internal', 'External'):

@@ -532,8 +532,8 @@ def render_plan(book: Book, guide: str | None, checks: list[str], model: str, ca
         safe_text(month_line(cc.Budget(cap, monthly_cap(month_cap), usage_log()))),
     ]
     if allowed < len(checks):
-        lines.append(f"With this cap at most {allowed} of the {len(checks)} checks can be sent; "
-                     f"raise --max-dollars to run them all.")
+        lines.append(f"This cap is sure to cover {allowed} of the {len(checks)} checks. The others are sent "
+                     "only if the real cost leaves room for them.")
     for w in book.warnings:
         lines.append(f"WARNING: {safe_text(w)}")
     lines.append("Token counts are estimated on the high side from the number of characters.")

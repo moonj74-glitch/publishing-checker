@@ -27,7 +27,7 @@ _FINDING = re.compile(r"^\[([EDN])(\d+)\] (.*)$")
 _STYLE_ONLY = typography.STYLE_ONLY.split(" (", 1)[0]
 # A finding's message ends where its locations and quoted excerpts begin.
 _MESSAGE_END = re.compile(r" (?:Approved source|Manuscript|Expected|Actual|Approved copy): ")
-_OVERVIEW_ROW = re.compile(r"^  ( FM|\s*\d+)\. ")
+_OVERVIEW_ROW = re.compile(r"^  ( FM| {0,2}\d+)\. ")   # report._num(); a wrapped line is indented further
 _OVERVIEW_STATUS = re.compile(r"\s+-\s+(text matches|no differences found \(check incomplete\)|!! .*)$")
 _CHAPTER_REF = re.compile(r"Chapter: (.*?) \(manifest entry (\d+)\)")
 _EXCERPT_LABEL = re.compile(r"^    (Expected|Actual):")
@@ -195,23 +195,33 @@ def _overview_marks(lines: list[str], start: int, end: int) -> list[Span]:
     return spans
 
 
+def _closed(excerpt: str) -> bool:
+    """True once a quoted excerpt has its closing quote. Until then a line that begins with a word
+    like "Chapter" or "Added" is the author's own text, wrapped."""
+    excerpt = excerpt.strip()
+    return not excerpt.startswith('"') or (len(excerpt) > 1 and excerpt.endswith('"'))
+
+
 def _excerpt_marks(lines: list[str]) -> list[Span]:
     """Expected/Actual labels, and the [[ ]] segments inside each excerpt
     (a marked segment may continue on the next, wrapped line)."""
     spans: list[Span] = []
     block = None             # "expected" or "actual" while inside an excerpt
+    said = ""                # the excerpt so far
     open_at = None           # where an unmatched "[[" started
     for i, line in enumerate(lines):
         m = _EXCERPT_LABEL.match(line)
         if m:
-            block, open_at = m.group(1).lower(), None
+            block, open_at, said = m.group(1).lower(), None, line[m.end():]
             spans.append(Span("label-" + block, (i + 1, 4), (i + 1, 5 + len(m.group(1)))))
         elif (not line.strip() or not line.startswith("    ") or _FINDING.match(line)
-              or _OTHER_LABEL.match(line)):
+              or (_OTHER_LABEL.match(line) and (block is None or _closed(said)))):
             block, open_at = None, None
             continue
         if block is None:
             continue
+        if not m:
+            said += " " + line.strip()
         col = 0
         while True:
             if open_at is None:
@@ -322,7 +332,7 @@ def excerpts(text: str, line: int) -> tuple[str, str]:
         if m:
             current = m.group(1).lower()
             found[current] = row[m.end():].strip()
-        elif current and row.startswith("    ") and not _OTHER_LABEL.match(row):
+        elif current and row.startswith("    ") and not (_OTHER_LABEL.match(row) and _closed(found[current])):
             found[current] += " " + row.strip()
         else:
             current = None
