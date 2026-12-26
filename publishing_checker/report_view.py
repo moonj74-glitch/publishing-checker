@@ -210,7 +210,7 @@ def _excerpt_marks(lines: list[str]) -> list[Span]:
     said = ""                # the excerpt so far
     open_at = None           # where an unmatched "[[" started
     for i, line in enumerate(lines):
-        m = _EXCERPT_LABEL.match(line)
+        m = _EXCERPT_LABEL.match(line) if block is None or _closed(said) else None
         if m:
             block, open_at, said = m.group(1).lower(), None, line[m.end():]
             spans.append(Span("label-" + block, (i + 1, 4), (i + 1, 5 + len(m.group(1)))))
@@ -328,7 +328,7 @@ def excerpts(text: str, line: int) -> tuple[str, str]:
     found = {"expected": "", "actual": ""}
     current = None
     for row in lines[line:_block_end(lines, line - 1)]:
-        m = _EXCERPT_LABEL.match(row)
+        m = _EXCERPT_LABEL.match(row) if current is None or _closed(found[current]) else None
         if m:
             current = m.group(1).lower()
             found[current] = row[m.end():].strip()

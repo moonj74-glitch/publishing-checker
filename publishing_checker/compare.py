@@ -573,7 +573,7 @@ class Comparer:
             kind, why = classify(ev[1].text)
             group = [ev]
             j = i + 1
-            while j < len(events) and events[j][0] == ev[0] and classify(events[j][1].text)[0] == kind:
+            while j < len(events) and events[j][0] == ev[0] and events[j][2:] == ev[2:] and classify(events[j][1].text)[0] == kind:
                 group.append(events[j])
                 j += 1
             paras = [g[1] for g in group]

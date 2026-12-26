@@ -68,6 +68,13 @@ class Results(BookTestCase):
         self.assertIn("expected just before", missing.manuscript)
         self.assertIn("paragraph 3", missing.manuscript)
 
+    def test_paragraphs_missing_in_two_places_are_two_findings(self):
+        lines = book_lines()
+        for gone in "Anna opened the shutters and looked at the grey water.", "She made tea, as she always did.":
+            lines.remove(gone)
+        missing = [f for f in self.check_txt(lines).findings if f.kind == "Missing passage"]
+        self.assertEqual(len({f.manuscript for f in missing}), 2, [f.manuscript for f in missing])
+
     def test_a_missing_paragraph_after_a_changed_one_is_placed_after_it(self):
         lines = book_lines()
         lines.remove("“I have come about the lighthouse,” he said.")
@@ -168,6 +175,12 @@ class Report(BookTestCase):
                           "    Changed words: 1"])
         self.assertEqual(rv.excerpts(text, 3), ("The book was Removed from the shelf, the Chapter [[old]] one.", "x"))
         self.assertEqual([s.start[0] for s in rv.marks(text) if s.tag == "changed-expected"], [6])
+
+    def test_a_wrapped_excerpt_line_may_begin_with_actual(self):
+        text = "\n".join(["DIFFERENCES", "-" * 78, "[D1] Changed passage", '    Expected: "He said the',
+                          '    Actual: [[cost]] was high."', '    Actual: "x"'])
+        self.assertEqual(rv.excerpts(text, 3), ("He said the Actual: [[cost]] was high.", "x"))
+        self.assertEqual([s.start[0] for s in rv.marks(text) if s.tag == "changed-expected"], [5])
 
     def test_a_wrapped_title_with_a_year_is_not_another_chapter(self):
         text = "\n".join(["CHAPTER OVERVIEW", "-" * 78,
