@@ -71,18 +71,21 @@ class Results(BookTestCase):
                                            "<!-- <![CDATA[A comment.]]> -->"))])
         self.assertEqual([p.text for p in read_document(path, "book.epub").paragraphs],
                          ["Hello.", "Extra <b> & more."])
+        make_epub(path, [("a.xhtml", xhtml("<p>One.</p><!-- <![CDATA[ --><p>Two.</p><!-- ]]> -->"))])
+        self.assertEqual([p.text for p in read_document(path, "book.epub").paragraphs], ["One.", "Two."])
 
-    def header(self, ppr="", rpr=""):
+    def header(self, ppr="", rpr="", words="Secret head", table=""):
         styles = DEFAULT_STYLES.replace("</w:styles>", (
             '<w:style w:type="paragraph" w:styleId="Ghost"><w:rPr><w:vanish/></w:rPr></w:style>'
             '<w:style w:type="character" w:styleId="GhostRun"><w:rPr><w:vanish/></w:rPr></w:style>'
             '<w:style w:type="paragraph" w:styleId="Listed"><w:pPr><w:numPr><w:numId w:val="1"/></w:numPr></w:pPr>'
-            '</w:style></w:styles>'))
+            '</w:style>'
+            '<w:style w:type="table" w:styleId="GhostTable"><w:rPr><w:vanish/></w:rPr></w:style></w:styles>'))
         rels = DOC_RELS.replace("</Relationships>",
                                 f'<Relationship Id="rId8" Type="{REL}header" Target="header1.xml"/></Relationships>')
         path = self.path("book.docx")
         make_docx(path, ["Text."], styles_xml=styles, doc_rels=rels, extra_parts={"word/header1.xml": (
-            f'<w:hdr xmlns:w="{W_NS}"><w:p><w:pPr>{ppr}</w:pPr><w:r><w:rPr>{rpr}</w:rPr><w:t>Secret head</w:t></w:r>'
+            f'<w:hdr xmlns:w="{W_NS}">{table}<w:p><w:pPr>{ppr}</w:pPr><w:r><w:rPr>{rpr}</w:rPr><w:t>{words}</w:t></w:r>'
             '</w:p></w:hdr>')})
         return [text for _where, text in read_document(path, "book.docx", headers_footers=True).header_footer]
 
@@ -94,6 +97,17 @@ class Results(BookTestCase):
                          ('<w:pStyle w:val="Listed"/>', ""), ('<w:numPr><w:numId w:val="4"/></w:numPr>', "")):
             with self.subTest(ppr + rpr):
                 self.assertEqual(self.header(ppr, rpr), [None])
+
+    def test_an_empty_numbered_header_line_still_shows_a_number(self):
+        self.assertEqual(self.header(words=""), [])
+        for ppr in '<w:pStyle w:val="Listed"/>', '<w:numPr><w:numId w:val="4"/></w:numPr>':
+            with self.subTest(ppr):
+                self.assertEqual(self.header(ppr, words=""), [None])
+
+    def test_header_words_in_a_table_whose_style_may_hide_them_are_not_plain_text(self):
+        table = ('<w:tbl><w:tblPr><w:tblStyle w:val="GhostTable"/></w:tblPr><w:tr><w:tc><w:p><w:r><w:t>In the table</w:t></w:r></w:p>'
+                 '</w:tc></w:tr></w:tbl>')
+        self.assertEqual(self.header(table=table), [None, "Secret head"])
 
     def test_one_word_field_is_counted_once(self):
         mark = '<w:r><w:fldChar w:fldCharType="{}"/></w:r>'
@@ -135,8 +149,11 @@ class Report(BookTestCase):
                 mock.patch.object(ai, "month_line", return_value="month"), \
                 mock.patch.object(ai.cc, "Budget"), mock.patch.object(ai, "usage_log"):
             plan = ai.render_plan(book, None, ["a", "b", "c", "d"], ai.DEFAULT_MODEL, 5.0)
+            nothing = ai.render_plan(book, None, ["a", "b", "c", "d"], ai.DEFAULT_MODEL, 0.01)
         self.assertIn("sure to cover 1 of the 4 checks", plan)
         self.assertNotIn("at most", plan)
+        self.assertIn("Nothing can be sent with this cap", nothing)
+        self.assertNotIn("sure to cover", nothing)
         self.assertNotIn("raise --max-dollars", plan)
 
 

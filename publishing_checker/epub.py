@@ -118,8 +118,9 @@ def _decode(data: bytes, name: str) -> str:
 
 
 def _plain_cdata(text: str) -> str:
-    """CDATA sections as ordinary text: readers show it, but HTMLParser drops it."""
-    return re.sub(r"<!\[CDATA\[(.*?)\]\]>", lambda m: html.escape(m[1], quote=False), text, flags=re.DOTALL)
+    """CDATA sections as ordinary text: readers show it, but HTMLParser drops it. Inside a comment it is only words."""
+    return re.sub(r"<!--.*?-->|<!\[CDATA\[(.*?)\]\]>", lambda m: m[0] if m[1] is None else html.escape(m[1], quote=False),
+                  text, flags=re.DOTALL)
 
 
 class _Document(HTMLParser):

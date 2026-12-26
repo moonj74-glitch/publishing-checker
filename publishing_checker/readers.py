@@ -414,16 +414,22 @@ def _header_footer_text(zf: zipfile.ZipFile, part: str) -> tuple[int, str, bool]
     return count, first, unreadable
 
 
-def _style_unsure(p: ET.Element, styles: "_StyleInfo") -> bool:
-    """A style, or the paragraph itself, hides these words or adds a number to them."""
+def _pstyle(p: ET.Element) -> str | None:
     pstyle = p.find(f"{_w('pPr')}/{_w('pStyle')}")
-    pstyle = pstyle.get(_w("val")) if pstyle is not None else None
+    return pstyle.get(_w("val")) if pstyle is not None else None
+
+
+def _numbered(p: ET.Element, styles: "_StyleInfo") -> bool:
+    """Word shows a number or bullet here, even when the paragraph has no words."""
     number = p.find(f"{_w('pPr')}/{_w('numPr')}/{_w('numId')}")
-    if styles.paragraph_hidden(pstyle) or (number.get(_w("val"), "0") != "0" if number is not None
-                                           else styles.paragraph_numbered(pstyle)):
-        return True
-    return any(styles.character_hidden(s.get(_w("val")) if s is not None else None)
-               for s in (r.find(f"{_w('rPr')}/{_w('rStyle')}") for r in p.iter(_w("r"))))
+    return number.get(_w("val"), "0") != "0" if number is not None else bool(styles.paragraph_numbered(_pstyle(p)))
+
+
+def _style_hides(p: ET.Element, styles: "_StyleInfo") -> bool:
+    """A style hides some of these words."""
+    return styles.paragraph_hidden(_pstyle(p)) or any(
+        styles.character_hidden(s.get(_w("val")) if s is not None else None)
+        for s in (r.find(f"{_w('rPr')}/{_w('rStyle')}") for r in p.iter(_w("r"))))
 
 
 def _header_footer_paragraphs(zf: zipfile.ZipFile, part: str, styles: "_StyleInfo") -> tuple[list, bool]:
@@ -434,10 +440,11 @@ def _header_footer_paragraphs(zf: zipfile.ZipFile, part: str, styles: "_StyleInf
     parts, unreadable = _header_footer_parts(zf, part)
     for name, root in parts:
         boxed = {id(p) for box in root.iter(_w("txbxContent")) for p in box.iter(_w("p"))}
+        tabled = {id(p) for table in root.iter(_w("tbl")) for p in table.iter(_w("p"))} if styles.table_style_risk else ()
         for n, p in enumerate((p for p in root.iter(_w("p")) if id(p) not in boxed), start=1):
             where = f"{'header' if root.tag == _w('hdr') else 'footer'} {name}, paragraph {n}"
             text = None if any(_is_visual(e) for e in p.iter()) else _paragraph_hf_text(p)
-            if text and _style_unsure(p, styles):
+            if _numbered(p, styles) or (text and (id(p) in tabled or _style_hides(p, styles))):
                 text = None
             if text != "":
                 items.append((where, text))

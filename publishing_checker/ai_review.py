@@ -531,7 +531,10 @@ def render_plan(book: Book, guide: str | None, checks: list[str], model: str, ca
         f"Most one request can cost: ${one:.2f}   Cap: ${cap:.2f}",
         safe_text(month_line(cc.Budget(cap, monthly_cap(month_cap), usage_log()))),
     ]
-    if allowed < len(checks):
+    if not allowed:
+        lines.append(f"Nothing can be sent with this cap: one check can cost up to ${one:.2f}. Raise --max-dollars "
+                     "or choose a cheaper --model.")
+    elif allowed < len(checks):
         lines.append(f"This cap is sure to cover {allowed} of the {len(checks)} checks. The others are sent "
                      "only if the real cost leaves room for them.")
     for w in book.warnings:
