@@ -517,11 +517,13 @@ class Comparer:
         for tag, i1, i2, j1, j2 in sm.get_opcodes():
             if tag == "equal":
                 continue
-            anchor = (f"expected just before {whole[p + j1].location}" if p + j1 < len(whole)
-                      else (f"expected just before {anchor_end}" if anchor_end
-                            else "expected at the end of the chapter"))
+
+            def anchor(k):
+                return (f"expected just before {whole[k].location}" if k < len(whole)
+                        else (f"expected just before {anchor_end}" if anchor_end
+                              else "expected at the end of the chapter"))
             if tag == "delete":
-                events.extend(("missing", e, anchor) for e in exp[i1:i2])
+                events.extend(("missing", e, anchor(p + j1)) for e in exp[i1:i2])
             elif tag == "insert":
                 events.extend(("added", a) for a in act[j1:j2])
             else:
@@ -529,8 +531,13 @@ class Comparer:
                 if " ".join(p.text for p in e_block) == " ".join(p.text for p in a_block):
                     events.append(("breaks", e_block, a_block))
                     continue
+                k = p + j1
                 for ev in _align_block(e_block, a_block):
-                    events.append(ev + (anchor,) if ev[0] == "missing" else ev)
+                    if ev[0] == "missing":
+                        ev += (anchor(k),)
+                    else:
+                        k += 1
+                    events.append(ev)
         self._emit(u, events)
 
     def _emit(self, u: Unit, events: list[tuple]) -> None:

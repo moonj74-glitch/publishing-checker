@@ -1,9 +1,12 @@
 """The ten faults a full code check found on 2026-12-26 (1.9.2). Each test failed on 1.9.1."""
 
+import time
 import types
 from unittest import mock
 
 from publishing_checker import ai_review as ai
+from publishing_checker import creditcore as cc
+from publishing_checker import epub
 from publishing_checker import manifest_builder as mb
 from publishing_checker import report_view as rv
 from publishing_checker.manifest_editor import ManifestEditor
@@ -64,6 +67,37 @@ class Results(BookTestCase):
         missing = next(f for f in result.findings if f.kind == "Missing passage")
         self.assertIn("expected just before", missing.manuscript)
         self.assertIn("paragraph 3", missing.manuscript)
+
+    def test_a_missing_paragraph_after_a_changed_one_is_placed_after_it(self):
+        lines = book_lines()
+        lines.remove("“I have come about the lighthouse,” he said.")
+        lines[lines.index("At noon a stranger knocked at the door.")] = "At noon a stranger knocked on the door."
+        result = self.check_txt(lines)
+        missing = next(f for f in result.findings if f.kind == "Missing passage")
+        after = next(f for f in result.findings if f.kind == "Changed passage")
+        place = int(missing.manuscript.split("paragraph ")[-1].split()[0].strip(".,;"))
+        self.assertGreater(place, int(after.manuscript.split("paragraph ")[-1].split()[0].strip(".,;")))
+
+    def test_a_page_of_unclosed_comments_is_read_at_once(self):
+        for words in ("<!--", "<![CDATA["):
+            text = words * 200_000
+            started = time.perf_counter()
+            self.assertEqual(epub._plain_cdata(text), text)
+            self.assertLess(time.perf_counter() - started, 5)
+        self.assertEqual(epub._plain_cdata("a<!-- b --><![CDATA[c & d]]><!-- e<![CDATA[f]]>"), "a<!-- b -->c &amp; d<!-- ef")
+
+    def test_a_try_that_may_have_been_charged_counts_when_the_last_error_was_free(self):
+        down, busy = RuntimeError("server error"), RuntimeError("busy")
+        down.status_code, busy.status_code = 500, 529
+        client = mock.Mock()
+        with mock.patch.object(cc.time, "sleep"):
+            log = cc.UsageLog(self.path("usage.jsonl"))
+            for turn in range(4):
+                client.beta.messages.stream.side_effect = [down] + [busy] * cc.RETRIES
+                with self.assertRaises((RuntimeError, cc.ClaudeCallError)) as caught:
+                    cc.generate_json(client, settings=cc.CallSettings(), budget=cc.Budget(500, 1500, log), usage_log=log, program="p",
+                                     label="x", system="s", user="u", schema={}, max_tokens=1000, keep=True)
+        self.assertIn("tried 3 times", str(caught.exception))
 
     def test_cdata_text_in_an_epub_is_read(self):
         path = self.path("book.epub")
