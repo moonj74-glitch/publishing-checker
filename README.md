@@ -287,6 +287,11 @@ Notepad). Text files and EPUBs have no headers or footers.
 
 ## 6. Results and exit codes
 
+Word checks respect preserved spaces at text boundaries and accept ten-digit note IDs.
+A note reference inside a field instruction or text in a vertically merged continuation
+cell makes the check incomplete. In EPUBs, zero opacity on an element is treated as
+hidden text; a stylesheet that can make text transparent limits coverage.
+
 | Result | Meaning | Exit code |
 |---|---|---|
 | **PASS** | The supported text matches: all headings, the chapter order and every non-empty paragraph, after the documented normalization. No content outside the checked text was detected in the files. | 0 |

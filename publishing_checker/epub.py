@@ -61,7 +61,8 @@ HIDING = re.compile(r"(?<![\w-])(?:display\s*:\s*none\b|visibility\s*:\s*(hidden
                     re.IGNORECASE)
 # Style sheets that can hide text or add text: the checker does not apply CSS.
 # (Letter case and other formatting are not compared in any format.)
-CSS_RISK = re.compile(HIDING.pattern + r'|(?<![\w-])content\s*:\s*(?:"|[\w-]+\()', re.IGNORECASE)
+TRANSPARENT = re.compile(r"(?<![\w-])opacity\s*:\s*[+-]?(?:0+(?:\.0+)?|\.0+)%?\s*(?:!\s*important\s*)?(?=;|}|$)", re.I)
+CSS_RISK = re.compile(HIDING.pattern + "|" + TRANSPARENT.pattern + r'|(?<![\w-])content\s*:\s*(?:"|[\w-]+\()', re.IGNORECASE)
 _CSS_TOKENS = re.compile(r'''/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' ''',
                          re.DOTALL | re.VERBOSE)
 
@@ -186,7 +187,13 @@ class _Document(HTMLParser):
         elif tag == "br" and not inside:
             self.buffer.append(" ")
         skip = tag in SKIP
-        hidden = "hidden" in a or bool(HIDING.search(_css(a.get("style", ""))))
+        style = _css(a.get("style", ""))
+        hidden = "hidden" in a or bool(HIDING.search(style))
+        if TRANSPARENT.search(style):
+            if len(re.findall(r"(?<![\w-])opacity\s*:", style, re.I)) == 1:
+                hidden = True
+            else:  # Competing declarations: do not guess which wins.
+                self.counts["css_risk"] = 1
         media = tag in MEDIA
         kind = " ".join((a.get("epub:type", ""), a.get("role", "")))
         if media and not inside:

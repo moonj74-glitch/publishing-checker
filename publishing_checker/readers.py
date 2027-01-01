@@ -523,7 +523,7 @@ def _header_footer_parts(zf: zipfile.ZipFile, part: str) -> tuple[list, bool]:
 
 def _note_id(el: ET.Element) -> str | None:
     number = el.get(_w("id"), "")
-    return str(int(number)) if re.fullmatch(r"-?[0-9]{1,9}", number) else None
+    return str(int(number)) if re.fullmatch(r"[+-]?[0-9]{1,32}", number) else None
 
 
 def _load_notes(zf: zipfile.ZipFile, part: str) -> dict:
@@ -585,18 +585,23 @@ def _load_notes(zf: zipfile.ZipFile, part: str) -> dict:
     return found
 
 
-def _field_text(root: ET.Element):
+def _field_text(root: ET.Element, counts: dict):
     """Treat instrText outside the instruction portion of a field as ordinary text."""
     instructions = []
+    in_code = 0  # A nested field result can itself be part of an outer instruction.
     for el in root.iter():
         if el.tag == _q["fldChar"]:
             kind = el.get(_w("fldCharType"))
             if kind == "begin":
                 instructions.append(True)
-            elif kind == "separate" and instructions:
+                in_code += 1
+            elif kind == "separate" and instructions and instructions[-1]:
                 instructions[-1] = False
+                in_code -= 1
             elif kind == "end" and instructions:
-                instructions.pop()
+                in_code -= instructions.pop()
+        elif el.tag in NOTE_REFS and in_code:
+            counts["note_in_code"] = 1
         elif el.tag == _q["instrText"] and not (instructions and instructions[-1]):
             el.tag = _q["t"]  # in-memory tree only; ordinary extraction and omission checks apply
         yield el
@@ -896,6 +901,10 @@ class _DocxExtractor:
                 if tag == _q["tc"]:
                     cells[0] += 1
                     where = f"table {number}, row {row_no}, cell {cells[0]}"
+                    merge = child.find(f"{_w('tcPr')}/{_w('vMerge')}")
+                    if merge is not None and merge.get(_w("val"), "continue") == "continue":
+                        if _has_text(child) or any(e.tag in NOTE_REFS for e in child.iter()):
+                            self.hidden_excerpts.append(where + " (vertically merged continuation)")
                     for item in child:
                         if item.tag != _q["tcPr"]:
                             self.block(item, where, "in a table cell")
@@ -1136,7 +1145,7 @@ def _read_docx(data: bytes, name: str, result: ReadResult, headers_footers: bool
     fallback = {id(el) for root_el in roots for fb in root_el.iter("{%s}Fallback" % MC) for el in fb.iter()}
     counts: dict[str, int] = {}
     fallback_counts: dict[str, int] = {}
-    for el in (el for root_el in roots for el in _field_text(root_el)):
+    for el in (el for root_el in roots for el in _field_text(root_el, counts)):
         tag = el.tag if isinstance(el.tag, str) else ""
         key = None
         if tag.startswith("{%s}" % W):
@@ -1169,6 +1178,9 @@ def _read_docx(data: bytes, name: str, result: ReadResult, headers_footers: bool
     for key, n in fallback_counts.items():
         counts.setdefault(key, n)
 
+    if counts.get("note_in_code"):
+        error("Native footnotes/endnotes", "has a note reference inside a field instruction. "
+              "It may disappear from the displayed text. Check the reference in Word.")
     if counts.get("tracked"):
         error("Tracked changes", f"contains {counts['tracked']} tracked-change (revision) mark(s). "
               "The visible text depends on whether changes are accepted, so this file cannot pass. "
@@ -1237,7 +1249,7 @@ def _read_docx(data: bytes, name: str, result: ReadResult, headers_footers: bool
 
     if extractor.hidden_excerpts:
         error("Hidden text", f"contains {len(extractor.hidden_excerpts)} paragraph(s) with hidden text "
-              "(Font > Hidden). Hidden text is not visible to readers, so this file cannot pass. "
+              "(hidden formatting or merged cells). Hidden text is not visible to readers, so this file cannot pass. "
               "Remove or unhide it and check again.", extractor.hidden_excerpts[0])
     if extractor.numbered_excerpts:
         error("Automatic numbering", f"has {len(extractor.numbered_excerpts)} paragraph(s) with automatic "

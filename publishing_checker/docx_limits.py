@@ -104,6 +104,7 @@ class LimitedTree(ET.TreeBuilder):
         super().__init__()
         self.budget = budget
         self.depth = 0
+        self.preserve = [False]
 
     def doctype(self, name, pubid, system):
         raise ResourceLimit("DTD and entity declarations are not supported in DOCX XML.")
@@ -114,11 +115,17 @@ class LimitedTree(ET.TreeBuilder):
         if (self.depth > MAX_XML_DEPTH or self.budget.nodes > MAX_XML_NODES
                 or len(attrs) > 100):
             raise ResourceLimit("XML depth, node or attribute budget exceeded.")
+        space = attrs.get("{http://www.w3.org/XML/1998/namespace}space")
+        self.preserve.append(self.preserve[-1] if space is None else space == "preserve")
         return super().start(tag, attrs)
 
     def end(self, tag):
         self.depth -= 1
-        return super().end(tag)
+        el = super().end(tag)
+        # Word discards XML whitespace at run-text edges unless xml:space preserves it.
+        if not self.preserve.pop() and tag == "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t" and el.text:
+            el.text = el.text.strip(" \t\r\n")
+        return el
 
     def data(self, data):
         self.budget.text += len(data)
