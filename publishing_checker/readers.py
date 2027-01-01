@@ -521,6 +521,11 @@ def _header_footer_parts(zf: zipfile.ZipFile, part: str) -> tuple[list, bool]:
     return found, unreadable
 
 
+def _note_id(el: ET.Element) -> str | None:
+    number = el.get(_w("id"), "")
+    return str(int(number)) if re.fullmatch(r"-?[0-9]{1,9}", number) else None
+
+
 def _load_notes(zf: zipfile.ZipFile, part: str) -> dict:
     """The document's footnote and endnote parts.
 
@@ -568,8 +573,8 @@ def _load_notes(zf: zipfile.ZipFile, part: str) -> dict:
         for child in root:
             if child.tag != _w(kind):
                 continue   # never displayed: Word shows only notes that are referred to
-            number = child.get(_w("id"))
-            if number is None or not re.fullmatch(r"-?[0-9]{1,9}", number):
+            number = _note_id(child)
+            if number is None:
                 problem = f"its {kind}s part has a {kind} without a valid number"
                 break
             if number in by_number:
@@ -578,6 +583,23 @@ def _load_notes(zf: zipfile.ZipFile, part: str) -> dict:
             by_number[number] = child
         found[kind] = (None, problem) if problem else (by_number, None)
     return found
+
+
+def _field_text(root: ET.Element):
+    """Treat instrText outside the instruction portion of a field as ordinary text."""
+    instructions = []
+    for el in root.iter():
+        if el.tag == _q["fldChar"]:
+            kind = el.get(_w("fldCharType"))
+            if kind == "begin":
+                instructions.append(True)
+            elif kind == "separate" and instructions:
+                instructions[-1] = False
+            elif kind == "end" and instructions:
+                instructions.pop()
+        elif el.tag == _q["instrText"] and not (instructions and instructions[-1]):
+            el.tag = _q["t"]  # in-memory tree only; ordinary extraction and omission checks apply
+        yield el
 
 
 def _literal_text(root: ET.Element) -> str:
@@ -862,6 +884,9 @@ class _DocxExtractor:
 
     def row(self, tr: ET.Element, number: int, row_no: int) -> None:
         cells = [0]
+        hidden = tr.find(f"{_w('trPr')}/{_w('hidden')}")
+        if hidden is not None and _is_true(hidden) and _has_text(tr):
+            self.hidden_excerpts.append(f"table {number}, row {row_no}")
 
         def cell_container(container: ET.Element, metadata: tuple) -> None:
             for child in container:
@@ -952,7 +977,8 @@ class _DocxExtractor:
             self.blocks(el, where, "in a note")
         finally:
             self.in_note = None
-        texts, self.note_paragraphs = self.note_paragraphs, []
+        # Even an empty note needs a slot tying subsequent text to its reference.
+        texts, self.note_paragraphs = self.note_paragraphs or [""], []
         for i, text in enumerate(texts):
             loc = where + (f", part {i + 1} of {len(texts)}" if len(texts) > 1 else "")
             self.paragraphs.append(Paragraph(note_text.prefix(kind, i > 0) + text, loc))
@@ -999,7 +1025,7 @@ class _DocxExtractor:
             elif tag == _q["softHyphen"]:
                 continue
             elif tag in NOTE_REFS:
-                out.append(_NoteRef(NOTE_REFS[tag], child.get(_w("id"))))
+                out.append(_NoteRef(NOTE_REFS[tag], _note_id(child)))
             elif tag in RUN_KNOWN:
                 continue  # metadata, or reported by the feature scan
             elif tag == "{%s}AlternateContent" % MC:
@@ -1103,14 +1129,14 @@ def _read_docx(data: bytes, name: str, result: ReadResult, headers_footers: bool
     for el in body.iter():
         if el.tag in NOTE_REFS:
             table = notes[NOTE_REFS[el.tag]][0] or {}
-            found = table.get(el.get(_w("id")))
+            found = table.get(_note_id(el))
             if found is not None and id(found) not in seen_notes:
                 seen_notes.add(id(found))
                 roots.append(found)
     fallback = {id(el) for root_el in roots for fb in root_el.iter("{%s}Fallback" % MC) for el in fb.iter()}
     counts: dict[str, int] = {}
     fallback_counts: dict[str, int] = {}
-    for el in (el for root_el in roots for el in root_el.iter()):
+    for el in (el for root_el in roots for el in _field_text(root_el)):
         tag = el.tag if isinstance(el.tag, str) else ""
         key = None
         if tag.startswith("{%s}" % W):

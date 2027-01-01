@@ -377,7 +377,7 @@ class _OdtExtractor:
             self.blocks(body, where, "in a note")
         finally:
             self.in_note = None
-        texts, self.note_paragraphs = self.note_paragraphs, []
+        texts, self.note_paragraphs = self.note_paragraphs or [""], []
         for i, text in enumerate(texts):
             loc = where + (f", part {i + 1} of {len(texts)}" if len(texts) > 1 else "")
             self.paragraphs.append(Paragraph(note_text.prefix(kind, i > 0) + text, loc))

@@ -200,8 +200,14 @@ def _run_check(manifest_path: str, manuscript_path: str) -> CheckResult:
         m.findings.append(Finding(NOTE, "Document note", 'The manifest lists e-book pages to leave out '
             '("epub_leave_out"). The manuscript is not an EPUB, so nothing was left out.', source=name))
     approved = {p.text for u in units[1:] for p in u.body}
+    if m.left_out:  # Paragraph breaks can change when a chapter is pasted onto another page.
+        approved.update(" ".join(p.text for p in u.body) for u in units[1:] if u.body)
     for page, paras in m.left_out:   # a left-out page must not hold approved chapter text
         hit = next((p.text for p in paras if p.text in approved), None)
+        if hit is None:
+            joined = " ".join(p.text for p in paras)
+            if joined in approved:
+                hit = joined
         if hit is not None:
             m.findings.append(Finding(ERROR, "Manifest problem", f'"epub_leave_out": the left-out page '
                 f"{page} contains approved chapter text. A page with chapter text cannot be left out.",

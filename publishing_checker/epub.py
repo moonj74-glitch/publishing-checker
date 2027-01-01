@@ -56,12 +56,21 @@ SKIP = {"head", "script", "style", "template", "title", "meta", "link", "base"}
 VOID = {"br", "img", "hr", "wbr", "meta", "link", "base", "input", "source", "track", "area", "col",
         "embed", "param", "image"}
 MEDIA = {"img", "image", "svg", "video", "audio", "object", "embed", "iframe", "canvas", "picture"}
-HIDING = re.compile(r"display\s*:\s*none|visibility\s*:\s*(hidden|collapse)|font-size\s*:\s*0(?![.\d])",
+HIDING = re.compile(r"(?<![\w-])(?:display\s*:\s*none\b|visibility\s*:\s*(hidden|collapse)\b"
+                    r"|font-size\s*:\s*0+(?:\.0+)?(?![.\d]))",
                     re.IGNORECASE)
 # Style sheets that can hide text or add text: the checker does not apply CSS.
 # (Letter case and other formatting are not compared in any format.)
-CSS_RISK = re.compile(r"display\s*:\s*none|visibility\s*:\s*(hidden|collapse)|font-size\s*:\s*0(?![.\d])"
-                      r"|content\s*:\s*[\"']", re.IGNORECASE)
+CSS_RISK = re.compile(HIDING.pattern + r'|(?<![\w-])content\s*:\s*(?:"|[\w-]+\()', re.IGNORECASE)
+_CSS_TOKENS = re.compile(r'''/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*' ''',
+                         re.DOTALL | re.VERBOSE)
+
+
+def _css(text: str) -> str:
+    """Ignore comments and quoted words, retaining a token for generated strings."""
+    return _CSS_TOKENS.sub(lambda m: " " if m[0].startswith("/") else '""', text)
+
+
 NOTE_TYPES = re.compile(r"(^|\s)(noteref|doc-noteref)(\s|$)")
 
 
@@ -177,7 +186,7 @@ class _Document(HTMLParser):
         elif tag == "br" and not inside:
             self.buffer.append(" ")
         skip = tag in SKIP
-        hidden = "hidden" in a or bool(HIDING.search(a.get("style", "")))
+        hidden = "hidden" in a or bool(HIDING.search(_css(a.get("style", ""))))
         media = tag in MEDIA
         kind = " ".join((a.get("epub:type", ""), a.get("role", "")))
         if media and not inside:
@@ -232,7 +241,7 @@ class _Document(HTMLParser):
         self.budget.text += len(data)
         if self.budget.text > MAX_XML_TEXT:
             raise ResourceLimit("XML text budget exceeded.")
-        if self.stack and self.stack[-1][0] == "style" and CSS_RISK.search(data):
+        if self.stack and self.stack[-1][0] == "style" and CSS_RISK.search(_css(data)):
             self.counts["css_risk"] = 1
         if self._skipping():
             return
@@ -248,6 +257,8 @@ class _Document(HTMLParser):
 
     def close(self):
         super().close()
+        if self._skipping():
+            raise EpubProblem(f"{self.label} ends inside an unclosed element that can hide page text")
         self.flush()
 
 
@@ -418,7 +429,7 @@ def _read_package(zf: zipfile.ZipFile, budget, name: str, leave_out=()):
     for css in css_names:
         if css in names:
             text = _read_member(budget, zf, css).decode("utf-8", "replace")   # only scanned
-            if CSS_RISK.search(text):
+            if CSS_RISK.search(_css(text)):
                 counts["css_risk"] = 1
     seen = set()
     spine = []
