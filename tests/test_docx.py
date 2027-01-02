@@ -43,7 +43,7 @@ class DocxComparisons(BookTestCase):
         chapters = [(CHAPTERS[0][0], ["See the stem-to stern link text and the result here."])] + CHAPTERS[1:]
         manifest = self.make_book(chapters)
         xml = ('<w:p><w:r><w:t xml:space="preserve">See the stem</w:t><w:noBreakHyphen/><w:t>to</w:t>'
-               '<w:br/><w:t>stern </w:t><w:softHyphen/></w:r>'
+               '<w:br/><w:t xml:space="preserve">stern </w:t><w:softHyphen/></w:r>'
                '<w:hyperlink><w:r><w:t>link</w:t></w:r></w:hyperlink>'
                '<w:sdt><w:sdtContent><w:r><w:t xml:space="preserve"> text and the </w:t></w:r></w:sdtContent></w:sdt>'
                '<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText> REF x </w:instrText></w:r>'

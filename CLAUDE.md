@@ -14,9 +14,8 @@ files listed in a JSON manifest (`.txt` / `.docx`) with an assembled manuscript,
 
 ## Rules that do not change
 
-Pre-install review: see README section 6 and tests/test_publishing_attack_2.py. The old
-test_inline_elements_that_are_read expects a space after “stern” without xml:space="preserve";
-LibreOffice renders “sternlink”. Keep the fixture unchanged pending author review.
+Word drops a space at the edge of a run's text unless it is marked xml:space="preserve"; the checker reads it the same
+way (README section 6, tests/test_publishing_attack_2.py). Test files that need such a space must carry the mark.
 
 - The check itself: Python standard library only. No network access at runtime, no AI service, no
   installer. The optional AI review (1.9.0, `ai_review.py`, asked for by Jason on 2026-12-10 so his
